@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { createApp, type BloodApp } from '@blood-web/core';
+import { createApp, type BloodApp } from '@final/core';
 
 const wasmPath = path.join(process.cwd(), 'public', 'demo.wasm');
 

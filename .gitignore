@@ -8,3 +8,5 @@ coverage/
 *.log
 .DS_Store
 __pycache__/
+bench/still.png
+bench/balls-still.png

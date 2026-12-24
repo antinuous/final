@@ -2,5 +2,5 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export function GET(): Response {
-  return Response.json({ status: 'ok', framework: 'blood-web' });
+  return Response.json({ status: 'ok', framework: 'final' });
 }

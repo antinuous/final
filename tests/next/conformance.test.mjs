@@ -1,4 +1,4 @@
-// blood-web Next.js conformance suite.
+// final Next.js conformance suite.
 //
 // Plain Node (node:test, zero dependencies). Starts the real production server
 // for examples/next-app (requiring a prior `next build`) and runs the full demo
@@ -17,6 +17,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import nodeHttp from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -243,13 +244,40 @@ function contractTest(name, fn) {
   });
 }
 
+
+function rawHttpRequest(pathname, { method = 'GET', headers = {}, body = null, chunks = null } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = nodeHttp.request(
+      { hostname: '127.0.0.1', port, path: pathname, method, headers: { host: `127.0.0.1:${port}`, ...headers } },
+      (res) => {
+        const parts = [];
+        res.on('data', (part) => parts.push(part));
+        res.on('end', () =>
+          resolve({
+            status: res.statusCode,
+            headers: res.headers,
+            body: Buffer.concat(parts).toString('utf8'),
+          }),
+        );
+      },
+    );
+    req.on('error', reject);
+    if (chunks !== null) {
+      for (const chunk of chunks) req.write(chunk);
+      req.end();
+    } else {
+      req.end(body);
+    }
+  });
+}
+
 let createdItem = null;
 
 contractTest('GET /api/health returns exact JSON and content-type', async () => {
   const res = await http('/api/health');
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-type') ?? '', /^application\/json\b/i);
-  assert.deepEqual(JSON.parse(await res.text()), { status: 'ok', framework: 'blood-web' });
+  assert.deepEqual(JSON.parse(await res.text()), { status: 'ok', framework: 'final' });
 });
 
 contractTest('GET /api/hello/ada and ?shout=1', async () => {
@@ -352,6 +380,12 @@ contractTest('GET /api/protected enforces bearer auth', async () => {
   assert.equal((unauthorized.headers.get('www-authenticate') ?? '').toLowerCase(), 'bearer');
   assert.deepEqual(JSON.parse(await unauthorized.text()), { error: 'unauthorized' });
 
+  const wrongToken = await http('/api/protected', {
+    headers: { authorization: 'Bearer nope' },
+  });
+  assert.equal(wrongToken.status, 401);
+  assert.deepEqual(JSON.parse(await wrongToken.text()), { error: 'unauthorized' });
+
   const authorized = await http('/api/protected', {
     headers: { authorization: 'Bearer secret' },
   });
@@ -393,9 +427,17 @@ contractTest('OPTIONS /api/cors returns 204 with CORS headers', async () => {
   assert.equal(await res.text(), '');
 });
 
-contractTest('GET /api/cors returns 200 {"cors":true} with Access-Control-Allow-Origin', async () => {
+contractTest('GET /api/cors returns 200 {"cors":true} with the CORS headers', async () => {
   const res = await http('/api/cors');
   assert.equal(res.headers.get('access-control-allow-origin'), '*');
+  assert.equal(
+    normalizeList(res.headers.get('access-control-allow-methods')).toUpperCase(),
+    'GET, POST, OPTIONS',
+  );
+  assert.equal(
+    normalizeList(res.headers.get('access-control-allow-headers')).toLowerCase(),
+    'content-type, authorization',
+  );
   assert.deepEqual(await readJsonResponse(res, 200), { cors: true });
 });
 
@@ -412,9 +454,7 @@ contractTest('GET /api/nope returns 404 JSON', async () => {
 contractTest('DELETE /api/health returns 405 JSON with Allow', async () => {
   const res = await http('/api/health', { method: 'DELETE' });
   assert.equal(res.status, 405);
-  const allow = parseAllow(res.headers.get('allow'));
-  assert.ok(allow.includes('GET'), `Allow header: ${res.headers.get('allow')}`);
-  assert.ok(allow.includes('HEAD'), `Allow header: ${res.headers.get('allow')}`);
+  assert.deepEqual(parseAllow(res.headers.get('allow')), ['GET', 'HEAD']);
   assert.deepEqual(JSON.parse(await res.text()), { error: 'method_not_allowed' });
 });
 
@@ -424,16 +464,9 @@ contractTest('HEAD /api/hello/ada returns 200 with an empty body (GET representa
   assert.equal(await res.text(), '');
   assert.equal(res.headers.get('content-type'), 'application/json');
 
-  // Next.js 16 sendResponse strips framing headers (including Content-Length)
-  // from route-handler responses; the Blood HEAD response itself carries
-  // Content-Length: 15 (asserted at the ABI and core layers). If Next forwards
-  // it, it must be 15; either way the GET representation is the 15 bytes the
-  // header describes.
-  const forwarded = res.headers.get('content-length');
-  assert.ok(
-    forwarded === null || forwarded === '15',
-    `unexpected HEAD Content-Length header: ${JSON.stringify(forwarded)}`,
-  );
+  // Next.js 16 strips Content-Length from route-handler responses; the core
+  // Node-listener test asserts Content-Length: 15 on the raw HEAD response.
+  assert.equal(res.headers.get('content-length'), null);
   const get = await http('/api/hello/ada');
   assert.equal(get.status, 200);
   assert.equal(Buffer.byteLength(await get.text(), 'utf8'), 15);
@@ -455,7 +488,48 @@ contractTest('POST /api/echo round-trips a 70KB body', async () => {
   assert.equal(echoed.body, payload);
 });
 
+contractTest('POST /api/items with a missing name returns 400', async () => {
+  const res = await http('/api/items', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  assert.deepEqual(await readJsonResponse(res, 400), { error: 'bad_request' });
+});
+
+contractTest('POST /api/echo with a chunked request body returns the echoed body', async () => {
+  const res = await rawHttpRequest('/api/echo', {
+    method: 'POST',
+    headers: { 'content-type': 'text/plain', 'transfer-encoding': 'chunked' },
+    chunks: ['chunk one ', 'chunk two'],
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers['x-blood-echo'], 'yes');
+  assert.deepEqual(JSON.parse(res.body), {
+    contentType: 'text/plain',
+    body: 'chunk one chunk two',
+  });
+});
+
+contractTest('Connection-nominated request headers are not forwarded to the app', async () => {
+  const res = await rawHttpRequest('/api/mirror', {
+    method: 'POST',
+    headers: {
+      'content-type': 'text/plain',
+      connection: 'X-Custom, close',
+      'x-custom': 'secret',
+      'content-length': '4',
+    },
+    body: 'body',
+  });
+  assert.equal(res.status, 200);
+  const mirrored = JSON.parse(res.body);
+  assert.equal(mirrored.xCustom, '');
+  assert.equal(mirrored.body, 'body');
+});
+
 contractTest('sequential requests keep items state', async () => {
+  assert.ok(createdItem !== null, 'item creation test must have run');
   const secondRes = await http('/api/items', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },

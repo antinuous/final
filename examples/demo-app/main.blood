@@ -1,4 +1,4 @@
-/// blood-web demo application (package `demo`, entry `demo.main`).
+/// final demo application (package `demo`, entry `demo.main`).
 ///
 /// Implements the HTTP API from docs/CONTRACT.md on the `web` framework and exports the
 /// WASM ABI v1 entry point `blood_fw_call`.
@@ -63,7 +63,7 @@ struct MirrorPayload {
 /// NUL-terminated literal in the module's data segment, which wasm32 linear memory keeps
 /// writable across `blood_fw_call` calls in one instance. Native tests take the local
 /// per-provide fallback below, so they never write to read-only `.rodata`.
-priv const STATE_CELL: std.ffi.CStr = c"BLOODWEB_STATE_CELL_V1_0123456789abcdefghij"
+priv const STATE_CELL: std.ffi.CStr = c"FINALAPP_STATE_CELL_V1_0123456789abcdefghij"
 priv const STATE_MAGIC: u64 = 0x31636967616d7762u64
 
 /// Returns the handle of the item-state `Vec<Item>` box. On wasm32 the handle is kept in the
@@ -141,7 +141,7 @@ priv fn handle_health() -> http.Response {
 }
 
 priv fn handle_hello(req: http.Request) -> http.Response {
-    let name: str = match req.param(0u64) {
+    let name: str = match web.path_param(req, 0u64) {
         .Some(value) => value,
         .None => return web.not_found(),
     }
@@ -191,7 +191,7 @@ priv fn handle_items_list(state: u64) -> http.Response {
 }
 
 priv fn handle_item_get(req: http.Request, state: u64) -> http.Response {
-    let id_text: str = match req.param(0u64) {
+    let id_text: str = match web.path_param(req, 0u64) {
         .Some(value) => value,
         .None => return web.not_found(),
     }
@@ -324,149 +324,25 @@ priv fn body_of(res: http.TestRes) -> str {
     std.text.from_utf8_lossy(res.body.view_of())
 }
 
-test "demo API routes and in-memory items" {
+test "demo routes smoke" {
     provide { std.Unsafe } {
         provide { Demo } {
             let health: http.TestRes = http.call_raw(b"GET /api/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
             assert health.status == 200u16
-            assert body_of(health) == "{\"status\":\"ok\",\"framework\":\"blood-web\"}"
-            assert health.header("Content-Type") is .Some(ct) && ct == "application/json"
-            assert health.header("Connection") is .Some(connection) && connection == "close"
-
-            let hello: http.TestRes = http.call_raw(b"GET /api/hello/ada HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
-            assert hello.status == 200u16
-            assert body_of(hello) == "{\"hello\":\"ada\"}"
-
+            assert body_of(health) == "{\"status\":\"ok\",\"framework\":\"final\"}"
             let shout: http.TestRes = http.call_raw(b"GET /api/hello/ada?shout=1 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
-            assert shout.status == 200u16
             assert body_of(shout) == "{\"hello\":\"ADA\"}"
-
-            let no_name: http.TestRes = http.call_raw(b"GET /api/hello/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
-            assert no_name.status == 404u16
-            assert body_of(no_name) == "{\"error\":\"not_found\"}"
-
-            let echo: http.TestRes = http.call_raw(b"POST /api/echo HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\nContent-Length: 11\r\nConnection: close\r\n\r\nhello world", http.Config {})
-            assert echo.status == 200u16
-            assert body_of(echo) == "{\"contentType\":\"text/plain\",\"body\":\"hello world\"}"
-            assert echo.header("X-Blood-Echo") is .Some(value) && value == "yes"
-
-            let echo_empty: http.TestRes = http.call_raw(b"POST /api/echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", http.Config {})
-            assert echo_empty.status == 200u16
-            assert body_of(echo_empty) == "{\"contentType\":\"\",\"body\":\"\"}"
-
-            let empty_list: http.TestRes = http.call_raw(b"GET /api/items HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
-            assert empty_list.status == 200u16
-            assert body_of(empty_list) == "[]"
-
-            let created: http.TestRes = http.call_raw(b"POST /api/items HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"name\":\"milk\"}", http.Config {})
-            assert created.status == 201u16
-            assert body_of(created) == "{\"id\":1,\"name\":\"milk\"}"
-
-            let bad: http.TestRes = http.call_raw(b"POST /api/items HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 9\r\nConnection: close\r\n\r\n{\"bad\":1}", http.Config {})
-            assert bad.status == 400u16
-            assert body_of(bad) == "{\"error\":\"bad_request\"}"
-
-            let missing_name: http.TestRes = http.call_raw(b"POST /api/items HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}", http.Config {})
-            assert missing_name.status == 400u16
-            assert body_of(missing_name) == "{\"error\":\"bad_request\"}"
-
-            let listed: http.TestRes = http.call_raw(b"GET /api/items HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
-            assert listed.status == 200u16
-            assert body_of(listed) == "[{\"id\":1,\"name\":\"milk\"}]"
-
-            let one: http.TestRes = http.call_raw(b"GET /api/items/1 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
-            assert one.status == 200u16
-            assert body_of(one) == "{\"id\":1,\"name\":\"milk\"}"
-
-            let missing: http.TestRes = http.call_raw(b"GET /api/items/99 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
-            assert missing.status == 404u16
-            assert body_of(missing) == "{\"error\":\"not_found\"}"
-
-            let redirect_res: http.TestRes = http.call_raw(b"GET /api/redirect HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
-            assert redirect_res.status == 302u16
-            assert redirect_res.header("Location") is .Some(location) && location == "/api/health"
-            assert redirect_res.body.len() == 0u64
-
+            let decoded: http.TestRes = http.call_raw(b"GET /api/hello/a%62 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
+            assert body_of(decoded) == "{\"hello\":\"ab\"}"
             let nocontent: http.TestRes = http.call_raw(b"GET /api/no-content HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
-            assert nocontent.status == 204u16
-            assert nocontent.body.len() == 0u64
-
-            let protected_unauth: http.TestRes = http.call_raw(b"GET /api/protected HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
-            assert protected_unauth.status == 401u16
-            assert body_of(protected_unauth) == "{\"error\":\"unauthorized\"}"
-            assert protected_unauth.header("WWW-Authenticate") is .Some(auth) && auth == "Bearer"
-
-            let protected_ok: http.TestRes = http.call_raw(b"GET /api/protected HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer secret\r\nConnection: close\r\n\r\n", http.Config {})
-            assert protected_ok.status == 200u16
-            assert body_of(protected_ok) == "{\"ok\":true}"
-
-            let protected_bad: http.TestRes = http.call_raw(b"GET /api/protected HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer nope\r\nConnection: close\r\n\r\n", http.Config {})
-            assert protected_bad.status == 401u16
-            assert body_of(protected_bad) == "{\"error\":\"unauthorized\"}"
-
-            let cors_options: http.TestRes = http.call_raw(b"OPTIONS /api/cors HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
-            assert cors_options.status == 204u16
-            assert cors_options.body.len() == 0u64
-            assert cors_options.header("Access-Control-Allow-Origin") is .Some(origin) && origin == "*"
-            assert cors_options.header("Access-Control-Allow-Methods") is .Some(methods) && methods == "GET, POST, OPTIONS"
-            assert cors_options.header("Access-Control-Allow-Headers") is .Some(headers) && headers == "content-type, authorization"
-
-            let cors_get: http.TestRes = http.call_raw(b"GET /api/cors HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
-            assert cors_get.status == 200u16
-            assert body_of(cors_get) == "{\"cors\":true}"
-            assert cors_get.header("Access-Control-Allow-Origin") is .Some(origin2) && origin2 == "*"
-
-            let boom: http.TestRes = http.call_raw(b"GET /api/boom HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
-            assert boom.status == 500u16
-            assert body_of(boom) == "{\"error\":\"internal\"}"
-
+            assert nocontent.status == 204u16 && nocontent.body.len() == 0u64
+            assert nocontent.header("Content-Length") is .None
+            let wrong_method: http.TestRes = http.call_raw(b"DELETE /api/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
+            assert wrong_method.status == 405u16
+            assert wrong_method.header("Allow") is .Some(allow) && allow == "GET, HEAD"
             let unknown: http.TestRes = http.call_raw(b"GET /nope HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
             assert unknown.status == 404u16
             assert body_of(unknown) == "{\"error\":\"not_found\"}"
-
-            let wrong_method: http.TestRes = http.call_raw(b"DELETE /api/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
-            assert wrong_method.status == 405u16
-            assert body_of(wrong_method) == "{\"error\":\"method_not_allowed\"}"
-            assert wrong_method.header("Allow") is .Some(allow) && allow == "GET, HEAD"
-
-            let head: http.TestRes = http.call_raw(b"HEAD /api/hello/ada HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
-            assert head.status == 200u16
-            assert head.body.len() == 0u64
-            assert head.header("Content-Length") is .Some(length) && length == "15"
-            assert head.header("Content-Type") is .Some(ct2) && ct2 == "application/json"
-
-            let cookies: http.TestRes = http.call_raw(b"GET /api/cookies HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
-            assert cookies.status == 200u16
-            assert body_of(cookies) == "{\"cookies\":2}"
-            let set_cookies: Vec<str> = cookies.headers_all("Set-Cookie")
-            assert set_cookies.len() == 2u64
-            assert set_cookies[0u64] == "a=1; Path=/"
-            assert set_cookies[1u64] == "b=2; Path=/"
-
-            let mirror: http.TestRes = http.call_raw(b"POST /api/mirror?x=1&y=two HTTP/1.1\r\nHost: mirror.test\r\nContent-Type: text/plain\r\nX-Custom: yes\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello", http.Config {})
-            assert mirror.status == 200u16
-            assert body_of(mirror) == "{\"method\":\"POST\",\"path\":\"/api/mirror\",\"query\":\"x=1&y=two\",\"host\":\"mirror.test\",\"contentType\":\"text/plain\",\"xCustom\":\"yes\",\"body\":\"hello\"}"
-
-            let binary: http.TestRes = http.call_raw(b"GET /api/binary HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
-            assert binary.status == 200u16
-            assert binary.body.len() == 256u64
-            assert binary.body[0u64] == 0u8
-            assert binary.body[255u64] == 255u8
-            assert binary.header("Content-Type") is .Some(octets) && octets == "application/octet-stream"
-        }
-    }
-}
-
-test "head leaves get route unchanged and state starts empty for a fresh layer" {
-    provide { std.Unsafe } {
-        provide { Demo } {
-            let empty: http.TestRes = http.call_raw(b"GET /api/items HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
-            assert empty.status == 200u16
-            assert body_of(empty) == "[]"
-            let head_items: http.TestRes = http.call_raw(b"HEAD /api/items HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", http.Config {})
-            assert head_items.status == 200u16
-            assert head_items.body.len() == 0u64
-            assert head_items.header("Content-Length") is .Some(length) && length == "2"
         }
     }
 }

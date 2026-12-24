@@ -1,7 +1,3 @@
-import type { BloodApp } from '@blood-web/core';
-
-export type BloodAppLike = BloodApp;
-
 /**
  * Normalizes a basePath option to "" or "/segment" (no trailing slash).
  */
@@ -50,9 +46,14 @@ export async function rewriteRequest(request: Request, basePath: string): Promis
     body = (await request.arrayBuffer()) as BodyInit;
   }
 
+  const headers = new Headers(request.headers);
+  // The body is buffered here, so the rewritten request is framed by Content-Length.
+  headers.delete('transfer-encoding');
+  headers.delete('content-length');
+
   return new Request(rewrittenUrl, {
     method,
-    headers: request.headers,
+    headers,
     body,
   });
 }

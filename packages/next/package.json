@@ -1,7 +1,7 @@
 {
-  "name": "@blood-web/next",
+  "name": "@final/next",
   "version": "0.1.0",
-  "description": "Next.js App Router and Pages Router adapters for blood-web WASM applications.",
+  "description": "Next.js App Router and Pages Router adapters for final WASM applications.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
@@ -30,7 +30,7 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@blood-web/core": "*"
+    "@final/core": "*"
   },
   "peerDependencies": {
     "next": ">=14.0.0"
@@ -39,5 +39,8 @@
     "@types/node": "22.20.8",
     "next": "16.5.3",
     "typescript": "5.9.3"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

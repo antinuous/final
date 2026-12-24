@@ -1,6 +1,6 @@
-# @blood-web/next
+# @final/next
 
-Next.js adapters for the [blood-web](../../docs/CONTRACT.md) framework: run a Blood
+Next.js adapters for the [final](../../docs/CONTRACT.md) framework: run a Blood
 `BloodApp` (WASM, WASM ABI v1) behind Next.js App Router route handlers or Pages
 Router API routes.
 
@@ -8,18 +8,18 @@ The package is TypeScript ESM and has two entry points:
 
 | Entry point | Contents | Runtime |
 |---|---|---|
-| `@blood-web/next` | `createRouteHandlers` and shared request rewriting | Runtime-agnostic (no Node-only imports) |
-| `@blood-web/next/pages` | `createApiHandler` plus Node request/response types | Node runtime only |
+| `@final/next` | `createRouteHandlers` and shared request rewriting | Runtime-agnostic (no Node-only imports) |
+| `@final/next/pages` | `createApiHandler` plus Node request/response types | Node runtime only |
 
 `next` is a peer dependency (`>=14.0.0`; developed and verified against Next.js
-16.5.3). `@blood-web/core` is a runtime dependency that supplies the `BloodApp`
+16.5.3). `@final/core` is a runtime dependency that supplies the `BloodApp`
 interface (`createApp`, `loadApp`, `handle`, `fetch`, `handleRaw`).
 
 ## Install
 
-```bash
-npm install @blood-web/next @blood-web/core next
-```
+`@final/next` and `@final/core` are workspace packages in this repository and are not
+published to npm. From a checkout, run `npm install` at the repository root; npm
+workspaces link `@final/core` and `@final/next`, and `next >= 14` is a peer dependency.
 
 Build the package from a checkout with:
 
@@ -35,7 +35,7 @@ reaches Blood:
 
 ```ts
 // app/api/[[...path]]/route.ts
-import { createRouteHandlers } from '@blood-web/next';
+import { createRouteHandlers } from '@final/next';
 import { app } from '../../../lib/blood'; // a BloodApp loaded once (see below)
 
 export const runtime = 'nodejs';
@@ -58,7 +58,7 @@ scope; `readFileSync` + `createApp` is what the example app does):
 // lib/blood.ts
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { createApp, type BloodApp } from '@blood-web/core';
+import { createApp, type BloodApp } from '@final/core';
 
 export const app: BloodApp = createApp(readFileSync(path.join(process.cwd(), 'public', 'demo.wasm')));
 ```
@@ -69,7 +69,7 @@ export const app: BloodApp = createApp(readFileSync(path.join(process.cwd(), 'pu
 ### `basePath`
 
 Use `basePath` when the Next.js catch-all route is mounted under a prefix that
-the Blood app does not know about. The blood-web demo app owns `/api/...`
+the Blood app does not know about. The final demo app owns `/api/...`
 routes directly, so `examples/next-app` omits `basePath`. For an app whose Blood
 routes are `/`, `/hello/{name}`, ... mounted under `/api`, `basePath: '/api'`
 maps requests as follows:
@@ -104,7 +104,7 @@ Node-specific module (it uses `Buffer` and Node request/response shapes):
 
 ```ts
 // pages/api/[[...path]].ts
-import { createApiHandler } from '@blood-web/next/pages';
+import { createApiHandler } from '@final/next/pages';
 import { app } from '../../../lib/blood';
 
 export const config = { api: { bodyParser: false } };
@@ -143,20 +143,26 @@ real `IncomingMessage`/`ServerResponse` objects as well as test doubles.
   React 19.3.1, Node 20.19.2. `npm run build` succeeds and `node --test tests/next`
   starts the production server and checks the full demo API contract over HTTP
   (health, hello, echo, items, cookies, binary, mirror, CORS, auth, redirect,
-  204/HEAD, error routes, 70 KB echo, sequential state) through
-  `createRouteHandlers(app)`. The checked-in example uses the App Router; the
-  `@blood-web/next/pages` adapter is implemented for Node but is not exercised
-  by the Next.js conformance suite.
-- **Edge runtime — documented, not verified.** `@blood-web/next` (the main
+  204/HEAD, error routes, 70 KB and chunked request bodies, Connection-nominated
+  header stripping, sequential state) through `createRouteHandlers(app)`. The
+  checked-in example uses the App Router; the `@final/next/pages` adapter is
+  implemented for Node but is not exercised by the Next.js conformance suite.
+- **Edge runtime — documented, not verified.** `@final/next` (the main
   entry) imports only types from `next/server` (erased at compile time) and has
   no Node built-in imports, so `createRouteHandlers` does not itself depend on
   Node APIs and is intended to work on edge runtimes. To run there:
   - load the WASM without `fs` — for example with
-    `loadApp(new URL('/demo.wasm', request.url))` from `@blood-web/core` or by
+    `loadApp(new URL('/demo.wasm', request.url))` from `@final/core` or by
     importing the binary as a module asset;
-  - do not import `@blood-web/next/pages` on the edge (it is Node-only);
+  - do not import `@final/next/pages` on the edge (it is Node-only);
   - keep the catch-all wiring the same.
 
   Edge execution was not tested in this environment (Next.js 16.5.3 on Node is
   what `tests/next` exercises), and some edge platforms impose their own limits
   on WebAssembly instantiation, so validate on your target platform.
+
+## Request limits
+
+The Blood demo app refuses request heads over 8 KiB (`414`) or more than 32 header
+lines (`431`) and request bodies over 1 MiB (`413`). Both adapters buffer the request
+body and re-frame it with `Content-Length`, so chunked request bodies work.

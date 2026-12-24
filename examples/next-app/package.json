@@ -1,5 +1,5 @@
 {
-  "name": "blood-web-next-example",
+  "name": "final-next-example",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -10,8 +10,8 @@
     "test": "next build && node --test ../../tests/next"
   },
   "dependencies": {
-    "@blood-web/core": "*",
-    "@blood-web/next": "*",
+    "@final/core": "*",
+    "@final/next": "*",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"

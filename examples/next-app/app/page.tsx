@@ -14,7 +14,7 @@ export default async function Home() {
 
   return (
     <main>
-      <h1>blood-web + Next.js</h1>
+      <h1>final + Next.js</h1>
       <p>
         This page is a server component. It calls the BloodApp (WASM loaded from{' '}
         <code>public/demo.wasm</code>) directly on the server, and the catch-all route under{' '}

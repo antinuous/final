@@ -1,7 +1,7 @@
 {
-  "name": "@blood-web/core",
+  "name": "@final/core",
   "version": "0.1.0",
-  "description": "TypeScript runtime for blood-web WASM apps (WASM ABI v1); edge-safe, zero runtime dependencies",
+  "description": "TypeScript runtime for final WASM apps (WASM ABI v1); edge-safe, zero runtime dependencies",
   "type": "module",
   "license": "MIT",
   "main": "./dist/index.js",
@@ -34,6 +34,6 @@
   },
   "devDependencies": {
     "@types/node": "22.20.8",
-    "typescript": "^5.9.3"
+    "typescript": "5.9.3"
   }
 }

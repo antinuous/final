@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 
 export const metadata = {
-  title: 'blood-web + Next.js',
-  description: 'Blood web framework compiled to WASM, served through a Next.js App Router catch-all route',
+  title: 'final + Next.js',
+  description: 'final — a WASM web framework written in Blood, served through a Next.js App Router catch-all route',
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

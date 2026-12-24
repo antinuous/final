@@ -4,7 +4,7 @@
   built on Iosevka, and licensed under the SIL Open Font License 1.1. The license
   text is in `assets/fonts/OFL.txt`; the font is from
   <https://github.com/anomalyco/openmono>. The banner, social card, icons, and the
-  benchmark video are rendered with OpenMono.
+  benchmark videos are rendered with OpenMono.
 - **Blood** (<https://github.com/anomalyco/blood>, <https://blood-lang.org>) is
   licensed under the MIT License, Copyright (c) 2026 Anomaly. The blood-drop mark in
   `assets/favicon.svg`, `assets/blood-drop.svg`, `assets/github.svg`, and the rendered

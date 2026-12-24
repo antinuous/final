@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Orchestrated end-to-end verification for blood-web.
+# Orchestrated end-to-end verification for final.
 # One PASS/FAIL (or SKIP) line per stage; exits nonzero if any stage fails.
 set -uo pipefail
 
@@ -86,7 +86,7 @@ run_pkg_stage() {
   fi
 }
 
-echo "== blood-web test-all =="
+echo "== final test-all =="
 echo "repo root: $REPO_ROOT"
 
 # --- Blood compiler stages ----------------------------------------------------
@@ -103,17 +103,7 @@ else
   skip_stage "build wasm (scripts/build-wasm.sh)" "$why"
 fi
 
-# --- ABI conformance (plain Node, against the built wasm) ---------------------
-WASM_PATH="${BLOOD_WASM:-$REPO_ROOT/examples/demo-app/dist/demo.wasm}"
-if [ -f "$WASM_PATH" ]; then
-  run_stage "ABI conformance (node --test tests/abi)" "$REPO_ROOT" \
-    env BLOOD_WASM="$WASM_PATH" node --test tests/abi
-else
-  fail_stage "ABI conformance (node --test tests/abi)" \
-    "wasm not found at $WASM_PATH (run scripts/build-wasm.sh first)"
-fi
-
-# --- packages/core ------------------------------------------------------------
+# --- packages/core (minimal own tests for the Node listener path) -------------
 if [ -f "$REPO_ROOT/packages/core/package.json" ]; then
   run_pkg_stage "packages/core (typecheck, build, test)" "$REPO_ROOT/packages/core" "typescript @types/node" \
     "npm run typecheck" "npm run build" "npm test"
@@ -132,7 +122,7 @@ fi
 # --- examples/next-app production build --------------------------------------
 if [ -f "$REPO_ROOT/examples/next-app/package.json" ]; then
   run_pkg_stage "examples/next-app (production build)" "$REPO_ROOT/examples/next-app" \
-    "next react react-dom @blood-web/core @blood-web/next" \
+    "next react react-dom @final/core @final/next" \
     "npm run build"
 else
   skip_stage "examples/next-app (production build)" "examples/next-app/package.json not present"

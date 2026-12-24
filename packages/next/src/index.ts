@@ -1,5 +1,5 @@
 import type { NextRequest } from 'next/server';
-import type { BloodApp } from '@blood-web/core';
+import type { BloodApp } from '@final/core';
 import { jsonError, normalizeBasePath, rewriteRequest } from './internal.js';
 
 export interface CreateRouteHandlersOptions {
@@ -30,7 +30,7 @@ export type { BloodApp };
 
 /**
  * Creates Next.js App Router route handlers (GET, POST, PUT, PATCH, DELETE,
- * HEAD, OPTIONS) that forward requests to a blood-web BloodApp.
+ * HEAD, OPTIONS) that forward requests to a final BloodApp.
  *
  * The main entry has no Node-only imports, so it can be used in both the Node
  * and Edge runtimes.

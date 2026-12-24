@@ -1,7 +1,7 @@
 /**
- * @blood-web/core — JavaScript/TypeScript runtime for blood-web WASM apps.
+ * @final/core — JavaScript/TypeScript runtime for final WASM apps.
  *
- * Implements the client side of WASM ABI v1 for `blood-web`:
+ * Implements the client side of WASM ABI v1 for `final`:
  * - `createApp` / `loadApp` instantiate a Blood WASM module with an empty
  *   (or caller-provided) import object and call `__wasm_call_ctors` once.
  * - `handle` / `fetch` translate a Web `Request` to an HTTP/1.1 wire request,
@@ -12,6 +12,8 @@
  * This entry point has zero runtime dependencies and does not import any
  * Node.js built-ins, so it works in Node 20+, Bun, and edge runtimes.
  */
+
+import { INTERNAL_ERROR_BODY, connectionTokens, isHopByHopHeader } from './shared.js';
 
 export interface CreateAppOptions {
   /** WASM imports. Defaults to an empty import object (ABI v1 modules need none). */
@@ -29,17 +31,6 @@ export interface BloodApp {
 
 const INITIAL_OUTPUT_BYTES = 16 * 1024;
 const MAX_OUTPUT_ATTEMPTS = 8;
-// Per-message headers (RFC 9110 §7.6.1) that describe the WASM wire exchange itself.
-const HOP_BY_HOP_HEADERS = new Set([
-  'connection',
-  'keep-alive',
-  'proxy-authenticate',
-  'proxy-authorization',
-  'te',
-  'trailer',
-  'transfer-encoding',
-  'upgrade',
-]);
 const encoder = new TextEncoder();
 // HTTP header field values are byte strings; latin1 maps each byte to one code point.
 const headerDecoder = new TextDecoder('latin1');
@@ -49,6 +40,8 @@ interface Abi {
   alloc(size: number): number;
   free(ptr: number, size: number): void;
   call(inPtr: number, inLen: number, outPtr: number, outLen: number): bigint;
+  // Grow-only scratch buffers reused across calls (single-threaded by construction).
+  scratch: { inPtr: number; inLen: number; outPtr: number; outLen: number };
 }
 
 function instantiate(module: WebAssembly.Module, options?: CreateAppOptions): Abi {
@@ -58,19 +51,19 @@ function instantiate(module: WebAssembly.Module, options?: CreateAppOptions): Ab
 
   const memory = exports.memory;
   if (!(memory instanceof WebAssembly.Memory)) {
-    throw new Error('blood-web: WASM module must export "memory" as a WebAssembly.Memory');
+    throw new Error('final: WASM module must export "memory" as a WebAssembly.Memory');
   }
   const allocExport = exports.blood_alloc;
   const freeExport = exports.blood_free;
   const callExport = exports.blood_fw_call;
   if (typeof allocExport !== 'function') {
-    throw new Error('blood-web: WASM module must export "blood_alloc"');
+    throw new Error('final: WASM module must export "blood_alloc"');
   }
   if (typeof freeExport !== 'function') {
-    throw new Error('blood-web: WASM module must export "blood_free"');
+    throw new Error('final: WASM module must export "blood_free"');
   }
   if (typeof callExport !== 'function') {
-    throw new Error('blood-web: WASM module must export "blood_fw_call"');
+    throw new Error('final: WASM module must export "blood_fw_call"');
   }
 
   const allocFn = allocExport as unknown as (size: number, align: number) => number;
@@ -90,11 +83,12 @@ function instantiate(module: WebAssembly.Module, options?: CreateAppOptions): Ab
 
   return {
     memory,
+    scratch: { inPtr: 0, inLen: 0, outPtr: 0, outLen: 0 },
     alloc(size: number): number {
       // ABI pointers and sizes are unsigned 32-bit.
       const ptr = allocFn(size >>> 0, 1) >>> 0;
       if (ptr === 0) {
-        throw new Error(`blood-web: blood_alloc(${size >>> 0}) returned a null pointer`);
+        throw new Error(`final: blood_alloc(${size >>> 0}) returned a null pointer`);
       }
       return ptr;
     },
@@ -109,61 +103,55 @@ function instantiate(module: WebAssembly.Module, options?: CreateAppOptions): Ab
 }
 
 /**
- * The single synchronous ABI call. Never keeps a typed-array view across
- * blood_alloc / blood_free / memory.grow, and frees both buffers on every path.
+ * The single synchronous ABI call on reusable scratch buffers. Buffers grow when a request
+ * or response needs more room and live for the app instance; no typed-array view is kept
+ * across blood_alloc / memory.grow.
  */
 function callAbi(abi: Abi, raw: Uint8Array): Uint8Array {
+  const scratch = abi.scratch;
   const inLength = raw.byteLength >>> 0;
-  const inAllocLength = Math.max(inLength, 1);
-  let inPtr = 0;
-  let outPtr = 0;
-  let outLength = 0;
-
-  try {
-    inPtr = abi.alloc(inAllocLength);
-    if (inLength > 0) {
-      new Uint8Array(abi.memory.buffer, inPtr, inLength).set(raw);
-    }
-
-    outLength = INITIAL_OUTPUT_BYTES;
-    outPtr = abi.alloc(outLength);
-
-    for (let attempt = 0; attempt < MAX_OUTPUT_ATTEMPTS; attempt++) {
-      const result = abi.call(inPtr, inLength, outPtr, outLength);
-      if (result >= 0n) {
-        if (result > BigInt(outLength)) {
-          throw new Error(
-            `blood-web: blood_fw_call reported ${result} bytes in a ${outLength}-byte output buffer`,
-          );
-        }
-        const written = Number(result);
-        // Fresh view after the call, copied out before the finally block frees the buffer.
-        return new Uint8Array(abi.memory.buffer, outPtr, written).slice();
-      }
-
-      // Negative return: the output buffer was too small. Retry with at least -n bytes.
-      const neededBig = -result;
-      if (neededBig > BigInt(Number.MAX_SAFE_INTEGER)) {
-        throw new Error(`blood-web: blood_fw_call requested an impossible output size (${neededBig})`);
-      }
-      const needed = Number(neededBig);
-      const nextLength = Math.max(needed, outLength + 1);
-
-      // Free the old output buffer before allocating the larger one.
-      const oldPtr = outPtr;
-      const oldLength = outLength;
-      outPtr = 0;
-      outLength = 0;
-      abi.free(oldPtr, oldLength);
-
-      outLength = nextLength;
-      outPtr = abi.alloc(outLength);
-    }
-    throw new Error('blood-web: blood_fw_call did not succeed after growing the output buffer');
-  } finally {
-    if (outPtr !== 0) abi.free(outPtr, outLength);
-    if (inPtr !== 0) abi.free(inPtr, inAllocLength);
+  const neededIn = Math.max(inLength, 1);
+  if (scratch.inLen < neededIn) {
+    if (scratch.inPtr !== 0) abi.free(scratch.inPtr, scratch.inLen);
+    scratch.inLen = Math.max(neededIn, 1024);
+    scratch.inPtr = abi.alloc(scratch.inLen);
   }
+  if (inLength > 0) {
+    new Uint8Array(abi.memory.buffer, scratch.inPtr, inLength).set(raw);
+  }
+
+  if (scratch.outLen === 0) {
+    scratch.outLen = INITIAL_OUTPUT_BYTES;
+    scratch.outPtr = abi.alloc(scratch.outLen);
+  }
+
+  for (let attempt = 0; attempt < MAX_OUTPUT_ATTEMPTS; attempt++) {
+    const result = abi.call(scratch.inPtr, inLength, scratch.outPtr, scratch.outLen);
+    if (result >= 0n) {
+      if (result > BigInt(scratch.outLen)) {
+        throw new Error(
+          `final: blood_fw_call reported ${result} bytes in a ${scratch.outLen}-byte output buffer`,
+        );
+      }
+      const written = Number(result);
+      // Fresh view after the call, copied out because the scratch buffer is reused.
+      return new Uint8Array(abi.memory.buffer, scratch.outPtr, written).slice();
+    }
+
+    // Negative return: the output buffer was too small. Retry with at least -n bytes.
+    const neededBig = -result;
+    if (neededBig > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new Error(`final: blood_fw_call requested an impossible output size (${neededBig})`);
+    }
+    const needed = Number(neededBig);
+    const nextLength = Math.max(needed, scratch.outLen + 1);
+    abi.free(scratch.outPtr, scratch.outLen);
+    scratch.outPtr = 0;
+    scratch.outLen = 0;
+    scratch.outLen = nextLength;
+    scratch.outPtr = abi.alloc(scratch.outLen);
+  }
+  throw new Error('final: blood_fw_call did not succeed after growing the output buffer');
 }
 
 async function encodeRequest(request: Request): Promise<Uint8Array> {
@@ -178,10 +166,13 @@ async function encodeRequest(request: Request): Promise<Uint8Array> {
   const headerLines: string[] = [];
   const host = request.headers.get('host') || url.host;
   headerLines.push(`Host: ${host}`);
+  const connection = connectionTokens(request.headers.get('connection'));
   for (const [name, value] of request.headers) {
     const lower = name.toLowerCase();
-    // Managed explicitly below so the wire request has exactly one of each.
-    if (lower === 'host' || lower === 'connection' || lower === 'content-length') continue;
+    // The body is re-framed with Content-Length below, so hop-by-hop headers
+    // (including anything named by Connection) never reach the WASM request.
+    if (lower === 'host' || lower === 'content-length') continue;
+    if (isHopByHopHeader(lower, connection)) continue;
     headerLines.push(`${name}: ${value}`);
   }
   if (body !== null) {
@@ -221,7 +212,7 @@ interface ParsedResponse {
 function parseResponseBytes(bytes: Uint8Array, method: string): ParsedResponse {
   const headerEnd = findHeaderTerminator(bytes);
   if (headerEnd < 0) {
-    throw new Error('blood-web: malformed HTTP response from WASM (missing CRLFCRLF)');
+    throw new Error('final: malformed HTTP response from WASM (missing CRLFCRLF)');
   }
 
   const headText = headerDecoder.decode(bytes.subarray(0, headerEnd));
@@ -229,27 +220,35 @@ function parseResponseBytes(bytes: Uint8Array, method: string): ParsedResponse {
   const statusLine = lines[0] ?? '';
   const statusMatch = /^HTTP\/\d+(?:\.\d+)?[ \t]+(\d{3})(?:[ \t]+(.*))?$/.exec(statusLine);
   if (statusMatch === null) {
-    throw new Error(`blood-web: malformed HTTP status line from WASM: ${JSON.stringify(statusLine)}`);
+    throw new Error(`final: malformed HTTP status line from WASM: ${JSON.stringify(statusLine)}`);
   }
   const status = Number(statusMatch[1]);
   if (status < 200 || status > 599) {
-    throw new Error(`blood-web: WASM returned unsupported HTTP status ${status}`);
+    throw new Error(`final: WASM returned unsupported HTTP status ${status}`);
   }
   const statusText = statusMatch[2] ?? '';
 
-  const headers = new Headers();
+  const pairs: Array<[string, string]> = [];
+  let connectionValue = '';
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i] ?? '';
     if (line.length === 0) continue;
     const colon = line.indexOf(':');
     if (colon <= 0) {
-      throw new Error(`blood-web: malformed HTTP header line from WASM: ${JSON.stringify(line)}`);
+      throw new Error(`final: malformed HTTP header line from WASM: ${JSON.stringify(line)}`);
     }
     const name = line.slice(0, colon).trim();
     const value = line.slice(colon + 1).trim();
-    // Hop-by-hop headers belong to the single WASM wire message (which always ends
-    // with Connection: close) and are not forwarded to the Web Response.
-    if (HOP_BY_HOP_HEADERS.has(name.toLowerCase())) continue;
+    if (name.toLowerCase() === 'connection') {
+      connectionValue = connectionValue.length > 0 ? `${connectionValue},${value}` : value;
+    }
+    pairs.push([name, value]);
+  }
+  const headers = new Headers();
+  const connection = connectionTokens(connectionValue);
+  for (const [name, value] of pairs) {
+    // Hop-by-hop headers belong to the single WASM wire message and are not forwarded.
+    if (isHopByHopHeader(name.toLowerCase(), connection)) continue;
     // append preserves repeated headers such as multiple Set-Cookie values.
     headers.append(name, value);
   }
@@ -262,7 +261,7 @@ function parseResponseBytes(bytes: Uint8Array, method: string): ParsedResponse {
 }
 
 function internalErrorResponse(): Response {
-  return new Response('{"error":"internal"}', {
+  return new Response(INTERNAL_ERROR_BODY, {
     status: 500,
     statusText: 'Internal Server Error',
     headers: { 'content-type': 'application/json' },
@@ -315,7 +314,7 @@ export async function loadApp(
     const href = typeof source === 'string' ? source : source.href;
     const response = await fetch(href);
     if (!response.ok) {
-      throw new Error(`blood-web: failed to fetch WASM module from ${href} (HTTP ${response.status})`);
+      throw new Error(`final: failed to fetch WASM module from ${href} (HTTP ${response.status})`);
     }
     const bytes = await response.arrayBuffer();
     return createApp(bytes, options);

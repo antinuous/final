@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Render the blood-web brand assets from the Blood site palette and OpenMono.
+"""Render the final brand assets from the Blood site palette and OpenMono.
 
 Palette (blood-lang.org): background #0a0a0a, tile #0e0e0e, drop #dc1f3a,
-ink #edece7, muted #a9a7a1, accent #ff4057. Type: OpenMono Regular (SIL OFL 1.1,
+ink #edece7, muted #a9a7a1. Type: OpenMono Regular (SIL OFL 1.1,
 see assets/fonts/OFL.txt). Run from anywhere: python3 scripts/render-assets.py
 """
 from __future__ import annotations
@@ -149,7 +149,7 @@ def banner() -> None:
     f_sub = font(26)
     f_meta = font(20)
     x = 312
-    d.text((x, 124), "blood-web", font=f_title, fill=INK)
+    d.text((x, 124), "final", font=f_title, fill=INK)
     d.text((x, 228), "a WASM web framework written in Blood", font=f_sub, fill=MUTED)
     d.text((x, 268), "callable from JavaScript  \u00b7  Next.js compatible", font=f_sub, fill=INK)
     d.rectangle([x, 322, x + 64, 326], fill=DROP)
@@ -161,7 +161,7 @@ def banner() -> None:
         '<g transform="translate(96 126)"><rect width="168" height="168" rx="37" fill="#0e0e0e"/>'
         f'<g transform="translate(27 27) scale(0.114)"><path d="{DROP_PATH}" fill="#dc1f3a"/></g></g>'
         '<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">'
-        f'<text x="312" y="196" font-size="76" fill="#edece7">blood-web</text>'
+        f'<text x="312" y="196" font-size="76" fill="#edece7">final</text>'
         f'<text x="312" y="254" font-size="26" fill="#a9a7a1">a WASM web framework written in Blood</text>'
         f'<text x="312" y="292" font-size="26" fill="#edece7">callable from JavaScript  \u00b7  Next.js compatible</text>'
         '<rect x="312" y="322" width="64" height="4" fill="#dc1f3a"/>'
@@ -177,7 +177,7 @@ def social_preview() -> None:
     d = ImageDraw.Draw(img)
     icon = icon_png(176)
     img.alpha_composite(icon, (96, 104))
-    d.text((96, 318), "blood-web", font=font(96), fill=INK)
+    d.text((96, 318), "final", font=font(96), fill=INK)
     d.rectangle([96, 446, 168, 451], fill=DROP)
     d.text((190, 432), "a WASM web framework in Blood", font=font(32), fill=MUTED)
     d.text((96, 500), "JavaScript  \u00b7  Next.js 16  \u00b7  zero runtime deps", font=font(28), fill=INK)

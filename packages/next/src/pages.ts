@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import type { BloodApp } from '@blood-web/core';
+import type { BloodApp } from '@final/core';
 import { normalizeBasePath, rewriteRequest } from './internal.js';
 
 export interface CreateApiHandlerOptions {
@@ -35,8 +35,6 @@ export interface NodeResponseLike {
   headersSent?: boolean;
   writableEnded?: boolean;
   setHeader(name: string, value: number | string | readonly string[]): unknown;
-  getHeader?(name: string): number | string | string[] | undefined;
-  removeHeader?(name: string): void;
   end(chunk?: unknown, encoding?: unknown): unknown;
 }
 
@@ -178,9 +176,9 @@ function setNodeHeaders(res: NodeResponseLike, headers: Headers): void {
 }
 
 /**
- * Creates a Next.js Pages Router API route handler backed by a blood-web
+ * Creates a Next.js Pages Router API route handler backed by a final
  * BloodApp. Node runtime only (uses Node request/response objects and
- * `Buffer`); import it from `@blood-web/next/pages` so App Router bundles do
+ * `Buffer`); import it from `@final/next/pages` so App Router bundles do
  * not pull in Node-only code.
  */
 export function createApiHandler(
@@ -196,6 +194,8 @@ export function createApiHandler(
       const headers = headersToWebHeaders(req.headers);
       if (!headers.has('host')) headers.set('host', url.host);
       const body = await readBody(req, method, headers);
+      // The body is buffered here, so the request is re-framed by Content-Length.
+      headers.delete('transfer-encoding');
       if (body !== undefined) {
         headers.set('content-length', String(body.byteLength));
       }
@@ -222,8 +222,8 @@ export function createApiHandler(
       setNodeHeaders(res, response.headers);
 
       const noBody =
-        method === 'HEAD' || response.status === 204 || response.status === 304 ||
-        response.status < 200;
+        method === 'HEAD' || response.status === 204 || response.status === 205 ||
+        response.status === 304 || response.status < 200;
       if (noBody) {
         res.end();
         return;

@@ -1,6 +1,8 @@
-# blood-web contract (v1)
+# final contract (v1)
 
 This file is the source of truth shared by the Blood framework, the demo app, the JS runtime, and the Next.js adapter. Do not change it without updating all four.
+
+Naming: `Blood` refers to the language, runtime, and ABI (Blood compiler, `blood_alloc`, `blood_fw_call`, `X-Blood-Echo`, `BloodApp`); `final` is the framework name (`framework_name()`, the `/api/health` payload, the packages `@final/core` and `@final/next`).
 
 ## Toolchain and environment
 
@@ -27,7 +29,7 @@ Call semantics:
 - No WASM imports (the module must instantiate with an empty import object). `imports: []`.
 - Stateless between calls except deliberate app state held in the WASM instance (e.g. in-memory items).
 
-## Blood framework package (`blood-framework/`, package name `web`)
+## Blood framework package (`final-framework/`, package name `web`)
 
 Purpose: the reusable Blood-side web framework the demo app imports. It wraps Blood's `pkg/http` app layer (`http.App`, `http.RouterBuilder`, `http.Request`, `http.Response`, `http.call_raw`) and adds:
 - a route table/handler API with path params, query access, JSON bodies, JSON/text/bytes/redirect/empty responses,
@@ -38,7 +40,7 @@ Purpose: the reusable Blood-side web framework the demo app imports. It wraps Bl
 Pinned public API (namespace `web`, package `web`; keep these names and shapes; extra helpers are welcome):
 
 ```blood
-pub fn framework_name() -> str                                             // "blood-web"
+pub fn framework_name() -> str                                             // "final"
 pub fn serialize_response(res: http.TestRes, mut out: [u8]) -> i64         // ABI framing; bytes written or negative needed
 pub fn call(req: [u8], mut out: [u8]) -> i64 needs { http.App }            // http.call_raw + serialize_response
 pub fn json_error(status: u16, code: str) -> http.Response                 // {"error":"<code>"} application/json
@@ -76,8 +78,8 @@ Namespace `demo`, `ffi: Ffi { symbols: ["blood_fw_call"] }`. Exports `blood_fw_c
 
 | Method + path | Behavior |
 |---|---|
-| `GET /api/health` | 200 `{"status":"ok","framework":"blood-web"}` |
-| `GET /api/hello/{name}` | 200 `{"hello":"<name>"}`; query `?shout=1` uppercases the greeting value; missing/empty name cannot match the route |
+| `GET /api/health` | 200 `{"status":"ok","framework":"final"}` |
+| `GET /api/hello/{name}` | 200 `{"hello":"<name>"}` with `{name}` percent-decoded; query `?shout=1` uppercases the greeting value; missing/empty name cannot match the route |
 | `POST /api/echo` | 200 JSON `{"contentType":"<request content-type or empty>","body":"<request body as UTF-8 text>"}`, response header `X-Blood-Echo: yes` |
 | `POST /api/items` | Body JSON `{"name":"..."}` -> 201 `{"id":<n>,"name":"..."}`; malformed/missing name -> 400 `{"error":"bad_request"}` |
 | `GET /api/items` | 200 JSON array of stored items (starts empty; state lives in the WASM instance) |
@@ -93,9 +95,11 @@ Namespace `demo`, `ffi: Ffi { symbols: ["blood_fw_call"] }`. Exports `blood_fw_c
 | unknown path | 404 JSON `{"error":"not_found"}` |
 | known path, other method | 405 JSON `{"error":"method_not_allowed"}` plus `Allow` header |
 
-On the WASM wire every response includes `Content-Length` and `Connection: close`. `HEAD` on a GET route returns the same status/headers without a body. The JS runtime (`@blood-web/core`) parses that wire message and does not forward hop-by-hop headers (`Connection`, `Keep-Alive`, `Transfer-Encoding`, `TE`, `Trailer`, `Upgrade`, `Proxy-*`) onto the Web `Response`, so the host server keeps its own connection handling.
+On the WASM wire every response includes `Connection: close` and, except on `204`, `Content-Length`. `204`, `205`, and `304` responses carry no payload. `HEAD` on a GET route returns the same status/headers without a body. The JS runtime (`@final/core`) parses that wire message and does not forward hop-by-hop headers (`Connection`, `Keep-Alive`, `Transfer-Encoding`, `TE`, `Trailer`, `Upgrade`, `Proxy-*`, plus any header named by `Connection`) onto the Web `Response`, so the host server keeps its own connection handling.
 
-## JS runtime package (`@blood-web/core`, `packages/core`)
+Request limits (Blood `http` defaults): a request head over 8 KiB is refused with `414`, more than 32 header lines with `431`, and a request body over 1 MiB with `413` (plain-text error body).
+
+## JS runtime package (`@final/core`, `packages/core`)
 
 TypeScript, ESM, zero runtime dependencies, works in Node 20+, Bun, and edge runtimes (no Node-only APIs in the main entry).
 
@@ -110,12 +114,13 @@ export async function loadApp(source: string | URL | BufferSource, options?: {..
 ```
 
 Behavior:
-- Web `Request` -> HTTP/1.1 bytes: request-target is pathname + search; `host` header from `Host` or URL host; copy all request headers; add `Content-Length` when a body exists; `Connection: close`.
-- Response: parse status code, reason phrase, headers (preserve repeated headers such as `set-cookie` via `Headers.append`), and body bytes; construct a Web `Response` (no body for 204/304/HEAD, per fetch rules). Hop-by-hop wire headers are dropped; `Content-Length` and all end-to-end headers are kept.
-- Buffer management through `blood_alloc` / `blood_free`; never keep a typed-array view across `memory.grow`; retry with a larger output buffer when the ABI returns a negative length; free both buffers on every path.
+- Web `Request` -> HTTP/1.1 bytes: request-target is pathname + search; `host` header from `Host` or URL host; copy end-to-end request headers (hop-by-hop headers, including anything named by `Connection`, are dropped); add `Content-Length` when a body exists; `Connection: close`.
+- Response: parse status code, reason phrase, headers (preserve repeated headers such as `set-cookie` via `Headers.append`), and body bytes; construct a Web `Response` (no body for 204/205/304/HEAD, per fetch rules). Hop-by-hop wire headers (including headers named by `Connection`) are dropped; `Content-Length` and all end-to-end headers are kept.
+- Buffer management through `blood_alloc` / `blood_free`: the input and output buffers are grow-only scratch buffers reused across calls, no typed-array view is kept across `memory.grow`, and a negative length retries with a larger output buffer.
 - `handleRaw` exposes the raw byte-in/byte-out ABI for tests and non-fetch callers.
+- Node listener (`@final/core/node`): `createNodeListener(app, options?)` returns a `node:http` listener that passes the incoming HTTP/1.1 request bytes unchanged to `blood_fw_call` and writes the returned bytes to the Node response, skipping Web `Request`/`Response` construction. It strips hop-by-hop headers (including anything named by `Connection`), preserves repeated end-to-end headers, sends no payload on `HEAD`/`204`/`205`/`304`, and answers `500 {"error":"internal"}` when the ABI call throws or returns a malformed response. `options.maxBodyBytes` (default 1 MiB) refuses larger bodies with `413` before buffering them.
 
-## Next.js package (`@blood-web/next`, `packages/next`)
+## Next.js package (`@final/next`, `packages/next`)
 
 ```ts
 export function createRouteHandlers(app: BloodApp, options?: { basePath?: string }): {
@@ -125,17 +130,16 @@ export function createRouteHandlers(app: BloodApp, options?: { basePath?: string
 export function createApiHandler(app: BloodApp, options?: { basePath?: string }): (req: NodeRequestLike, res: NodeResponseLike) => Promise<void>; // Pages Router (Node runtime)
 ```
 
-- App Router: catch-all route file `app/api/[[...path]]/route.ts` re-exports handlers from `createRouteHandlers`. The demo app owns the `/api/...` paths directly, so the example app calls `createRouteHandlers(app)` with no `basePath` and the request pathname reaches Blood unchanged. `basePath` remains available for apps mounted under a prefix their Blood routes omit: for example `basePath: "/api"` strips that prefix so `/api/hello/ada` is handed to Blood as `/hello/ada`.
-- Pages Router adapter: converts Node IncomingMessage (method, url, headers, body) to a Web Request, calls `app.handle`, writes status, headers, and body to the Node response.
-- Works under Next.js 16 App Router on the Node runtime (the example app). The `@blood-web/next` entry point has no Node-only imports, so the same handlers can be used on the Edge runtime; the Edge runtime is not exercised by this repository's tests.
+- App Router: catch-all route file `app/api/[[...path]]/route.ts` re-exports handlers from `createRouteHandlers`. The demo app owns the `/api/...` paths directly, so the example app calls `createRouteHandlers(app)` with no `basePath` and the (runtime-normalized) request pathname reaches Blood unchanged. `basePath` remains available for apps mounted under a prefix their Blood routes omit: for example `basePath: "/api"` strips that prefix so `/api/hello/ada` is handed to Blood as `/hello/ada`.
+- Pages Router adapter: converts Node IncomingMessage (method, url, headers, body) to a Web Request, calls `app.handle`, writes status, headers, and body to the Node response. Bodies are buffered and re-framed with `Content-Length`, so chunked requests work; `204`, `205`, `304`, and `HEAD` write no body.
+- Works under Next.js 16 App Router on the Node runtime (the example app). The `@final/next` entry point has no Node-only imports, so the same handlers can be used on the Edge runtime; the Edge runtime is not exercised by this repository's tests.
 - Example app: `examples/next-app/`, App Router, catch-all route backed by `public/demo.wasm` (a copy of `examples/demo-app/dist/demo.wasm`). `lib/blood.ts` loads the wasm synchronously at module scope with `readFileSync` + `createApp`; `app/page.tsx` renders real server-side Blood responses (`/api/health`, `/api/hello/world`); `app/components/ClientDemo.tsx` calls `/api/health`, `/api/hello/ada`, `/api/items` (POST + GET), and `/api/nope` from the browser.
 
 ## Verification required
 
-1. `blood check`, `blood lint`, and `blood test` pass at the repository root (covering `blood-framework/` and `examples/demo-app/`).
+1. `blood check`, `blood lint`, and `blood test` pass at the repository root (a single smoke test covers the demo routes through the compiler).
 2. `scripts/build-wasm.sh` builds `examples/demo-app/dist/demo.wasm` and copies it to `examples/next-app/public/demo.wasm`.
-3. ABI conformance (`node --test tests/abi`) passes against the real demo wasm: zero imports, required exports, route framing (health, hello, echo, items, cookies, binary, 204, HEAD, 405), negative-length retry, malformed -> 400, and a >64 KB body.
-4. `packages/core`: `npm run typecheck && npm run build && npm test` passes against the real demo wasm at `examples/demo-app/dist/demo.wasm` (override with `BLOOD_WASM_PATH`). Tests cover `createApp`/`loadApp`/`loadAppFromFile`, request serialization via `POST /api/mirror` (including `Content-Length`), response fidelity (`Set-Cookie`, binary bytes, 204, HEAD), `handle`/`fetch`/`handleRaw`, malformed -> 400, 404/405 + `Allow`, a >70 KB echo body, persistent items state, and a fresh instance starting empty.
-5. `packages/next`: `npm run typecheck` (and `npm run build`) passes.
-6. Next.js: `npm run build` in `examples/next-app` succeeds, and `node --test tests/next` starts the real Next.js production server and checks the full demo contract over HTTP (including cookies, binary, mirror, CORS, auth, 204/302/401/404/405/500, HEAD, 70 KB echo, and sequential items state).
-7. Everything is orchestrated end to end: `npm test` at the repository root runs `scripts/test-all.sh` (all stages above); `npm run wasm:build` runs `scripts/build-wasm.sh`.
+3. `packages/core`: `npm run typecheck && npm run build && npm test` passes. Its four tests cover the `createNodeListener` fast path against the real demo wasm: Node keep-alive framing, repeated `Set-Cookie` headers, binary bytes, request bodies with items state, and HEAD/404/405.
+4. `packages/next`: `npm run typecheck` (and `npm run build`) passes.
+5. Next.js conformance is the main gate: `npm run build` in `examples/next-app` succeeds, and `node --test tests/next` starts the real Next.js production server and checks the full demo contract over HTTP (health, hello, echo, mirror, items, cookies, binary, 302/204/401/404/405/500, CORS, HEAD, 70 KB echo, and sequential items state).
+6. Everything is orchestrated end to end: `npm test` at the repository root runs `scripts/test-all.sh` (all stages above); `npm run wasm:build` runs `scripts/build-wasm.sh`. Own unit tests stay minimal on purpose; new contract coverage belongs in `tests/next`.

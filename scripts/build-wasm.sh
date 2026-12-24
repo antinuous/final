@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the blood-web demo app WASM module (WASM ABI v1) and publish a copy
+# Build the final demo app WASM module (WASM ABI v1) and publish a copy
 # for the Next.js example. Works from any cwd.
 set -euo pipefail
 

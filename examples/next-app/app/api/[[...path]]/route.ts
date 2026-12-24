@@ -1,4 +1,4 @@
-import { createRouteHandlers } from '@blood-web/next';
+import { createRouteHandlers } from '@final/next';
 import { app } from '../../../lib/blood';
 
 export const runtime = 'nodejs';

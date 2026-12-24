@@ -1,7 +1,7 @@
-# blood-web Next.js example
+# final Next.js example
 
 A Next.js 16.5.3 + React 19.3.1 App Router TypeScript app that serves the real
-blood-web demo WASM app through the `@blood-web/next` catch-all route handler.
+final demo WASM app through the `@final/next` catch-all route handler.
 
 The final demo WASM (`examples/demo-app/dist/demo.wasm`, copied to
 `public/demo.wasm`) implements the full `/api/...` contract from
@@ -14,7 +14,7 @@ created with no `basePath`.
 
 | File | Purpose |
 |---|---|
-| `lib/blood.ts` | Loads `public/demo.wasm` synchronously with `readFileSync` + `createApp` from `@blood-web/core` at module scope and exports `app` (Node runtime only) |
+| `lib/blood.ts` | Loads `public/demo.wasm` synchronously with `readFileSync` + `createApp` from `@final/core` at module scope and exports `app` (Node runtime only) |
 | `app/api/[[...path]]/route.ts` | Exports `GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS` from `createRouteHandlers(app)` with no `basePath`; `runtime = 'nodejs'`, `dynamic = 'force-dynamic'` |
 | `app/page.tsx` | Server component that calls `app.handle` server-side for `/api/health` and `/api/hello/world` and renders the status/body |
 | `app/components/ClientDemo.tsx` | Client component with buttons for `GET /api/health`, `GET /api/hello/ada`, `POST /api/items`, `GET /api/items`, and `GET /api/nope` that show the real status/body |
@@ -40,7 +40,7 @@ suite in `tests/next`, which starts the real production server on a free port
 The full repository pipeline is orchestrated from the repository root:
 
 ```bash
-npm test             # scripts/test-all.sh: Blood, ABI, core, next, example app, Next conformance
+npm test             # scripts/test-all.sh: Blood, core, next, example app, Next conformance
 npm run wasm:build   # scripts/build-wasm.sh: rebuild demo.wasm and copy it to public/demo.wasm
 ```
 

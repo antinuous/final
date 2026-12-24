@@ -1,4 +1,4 @@
-/// blood-web: the reusable Blood-side HTTP framework the demo application imports.
+/// final: the reusable Blood-side HTTP framework the demo application imports.
 ///
 /// It wraps `pkg/http`'s in-memory application pipeline (`http.App`, `http.call_raw`) with
 /// consistent JSON errors, response builders, request readers (path params, query parameters,
@@ -7,7 +7,7 @@
 namespace web
 
 /// Framework identity reported by `/api/health` and [[framework_name]].
-pub const FRAMEWORK_NAME: str = "blood-web"
+pub const FRAMEWORK_NAME: str = "final"
 
 /// Header values the demo application's CORS routes advertise.
 pub const CORS_ALLOW_ORIGIN: str = "*"
@@ -19,7 +19,7 @@ priv struct ErrorPayload {
     error: str,
 }
 
-/// Returns the framework's name (`"blood-web"`).
+/// Returns the framework's name (`"final"`).
 pub fn framework_name() -> str {
     FRAMEWORK_NAME
 }
@@ -72,11 +72,13 @@ priv fn reason_phrase(status: u16) -> str {
 /// The emitted message is a status line, every application header carried by `res` except
 /// framing headers this serializer owns (`Connection`, `Transfer-Encoding`, and existing
 /// `Content-Length`, which is preserved when present so a HEAD response keeps the GET body
-/// length), then `Content-Length` and `Connection: close`, a blank line, and the body bytes.
+/// length), then `Content-Length` (omitted on 204), `Connection: close`, a blank line, and the
+/// body bytes (no payload on 204, 205, or 304).
 /// Returns the number of bytes written when they fit, or a negative value whose magnitude is
 /// the required output capacity when `out` is too small. Never writes past `out.len`.
 pub fn serialize_response(res: http.TestRes, mut out: [u8]) -> i64 {
     let status: u16 = if res.status >= 100u16 && res.status <= 599u16 { res.status } else { 500u16 }
+    let bodyless: bool = status == 204u16 || status == 205u16 || status == 304u16
     let tx: std.bytes.Bytes = std.bytes.Bytes.with_capacity(res.body.len() + 256u64)
     tx.push_str("HTTP/1.1 ")
     tx.push_u64(status.to_u64())
@@ -102,14 +104,20 @@ pub fn serialize_response(res: http.TestRes, mut out: [u8]) -> i64 {
             tx.push_str("\r\n")
         }
     }
-    tx.push_str("Content-Length: ")
-    if existing_length.len > 0u64 {
-        tx.push_str(existing_length)
-    } else {
-        tx.push_u64(res.body.len())
+    // RFC 9110 §8.6: no Content-Length on 204; 204/205/304 carry no payload.
+    if status != 204u16 {
+        tx.push_str("Content-Length: ")
+        if existing_length.len > 0u64 {
+            tx.push_str(existing_length)
+        } else {
+            tx.push_u64(res.body.len())
+        }
+        tx.push_str("\r\n")
     }
-    tx.push_str("\r\nConnection: close\r\n\r\n")
-    tx.push_bytes(res.body.view_of())
+    tx.push_str("Connection: close\r\n\r\n")
+    if !bodyless {
+        tx.push_bytes(res.body.view_of())
+    }
     let need: u64 = tx.len()
     if need > out.len {
         return 0i64 - need.to_i64()
@@ -133,7 +141,6 @@ pub fn json_error(status: u16, code: str) -> http.Response {
     http.Response.json(status, payload)
 }
 
-/// `404` JSON `{"error":"not_found"}`.
 pub fn not_found() -> http.Response {
     json_error(404u16, "not_found")
 }
@@ -144,7 +151,6 @@ pub fn method_not_allowed(allow: str) -> http.Response {
     with_header(move base, "Allow", allow)
 }
 
-/// `500` JSON `{"error":"internal"}`.
 pub fn internal_error() -> http.Response {
     json_error(500u16, "internal")
 }
@@ -166,12 +172,10 @@ pub fn redirect(status: u16, location: str) -> http.Response {
     with_header(move base, "Location", location)
 }
 
-/// `204 No Content` with an empty body.
 pub fn no_content() -> http.Response {
     http.Response.no_content()
 }
 
-/// Replaces (or adds) one header on `res` through `http.Response.with_header`.
 pub fn with_header(move res: http.Response, name: str, value: str) -> http.Response {
     http.Response.with_header(move res, name, value)
 }
@@ -213,7 +217,6 @@ pub fn cors_before(req: http.Request) -> Option<http.Response> {
     }
 }
 
-/// Middleware after hook: adds the demo CORS headers to a response.
 pub fn cors_after(move res: http.Response) -> http.Response {
     cors_headers(move res)
 }
@@ -230,9 +233,47 @@ pub fn route_error(req: http.Request) -> Option<http.Response> {
     .None
 }
 
-/// Returns the path parameter at positional slot `idx` (a decoded UTF-8 string), or `None`.
+/// Returns percent-decoded path parameter `idx` as UTF-8, or `None`.
 pub fn path_param(req: http.Request, idx: u64) -> Option<str> {
-    req.param(idx)
+    match req.param(idx) {
+        .Some(value) => {
+            let raw: [u8] = value
+            decode_path_component(raw)
+        },
+        .None => .None,
+    }
+}
+
+priv fn decode_path_component(raw: [u8]) -> Option<str> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(raw.len)
+    let i: u64 = 0u64
+    while i < raw.len {
+        let b: u8 = raw[i]
+        if b == 37u8 && i + 2u64 < raw.len {
+            let hi: Option<u8> = hex_digit_value(raw[i + 1u64])
+            let lo: Option<u8> = hex_digit_value(raw[i + 2u64])
+            if hi is .Some(h) {
+                if lo is .Some(l) {
+                    out.push_byte((h << 4) | l)
+                    i += 3u64
+                } else {
+                    out.push_byte(b)
+                    i += 1u64
+                }
+            } else {
+                out.push_byte(b)
+                i += 1u64
+            }
+        } else {
+            out.push_byte(b)
+            i += 1u64
+        }
+    }
+    try {
+        Option<str>.Some(std.text.from_utf8_slice(out.view_of())?)
+    } catch {
+        std.Malformed { .. } => Option<str>.None,
+    }
 }
 
 priv fn hex_digit_value(b: u8) -> Option<u8> {
@@ -332,22 +373,18 @@ pub fn body_text(req: http.Request) -> str {
     std.text.from_utf8_lossy(req.body_bytes())
 }
 
-/// JSON response helper (`application/json`) at `status`.
 pub fn json_response<T: std.Json>(status: u16, value: T) -> http.Response {
     http.Response.json(status, value)
 }
 
-/// Plain-text response helper (`text/plain`).
 pub fn text_response(status: u16, text: str) -> http.Response {
     http.Response.text(status, text.clone())
 }
 
-/// Binary response helper (`application/octet-stream`).
 pub fn bytes_response(status: u16, move bytes: Vec<u8>) -> http.Response {
     http.Response.bytes(status, move bytes)
 }
 
-/// Empty response helper at `status`.
 pub fn empty_response(status: u16) -> http.Response {
     http.Response.empty(status)
 }

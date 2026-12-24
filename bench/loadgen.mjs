@@ -1,12 +1,17 @@
 #!/usr/bin/env node
-// HTTP load generator for the blood-web benchmark (no dependencies).
-// Keeps `concurrency` keep-alive connections busy for `duration` seconds and reports
+// HTTP load generator for the final benchmark (no dependencies).
+// Runs one or more client worker processes; every worker keeps `concurrency`
+// keep-alive connections busy for `duration` seconds. Reports combined
 // throughput and latency percentiles. Usage:
-//   node bench/loadgen.mjs --url http://127.0.0.1:4101/api/health --concurrency 64 --duration 5 --warmup 1
+//   node bench/loadgen.mjs --url http://127.0.0.1:4101/api/health --workers 4 --concurrency 32 --duration 5 --warmup 1
+import { execFile } from 'node:child_process';
 import http from 'node:http';
 import { performance } from 'node:perf_hooks';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
@@ -15,7 +20,7 @@ function arg(name, fallback) {
 
 export function percentile(sorted, p) {
   if (sorted.length === 0) return 0;
-  const idx = Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length));
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
   return sorted[idx];
 }
 
@@ -85,15 +90,25 @@ export async function runLoad({ url, concurrency, durationMs, warmupMs, expected
   await Promise.all(workers);
   agent.destroy();
 
+  return {
+    requests: completed,
+    errors,
+    seconds: (measuredEnd - measuredStart) / 1000,
+    latencies,
+  };
+}
+
+function summarize({ url, concurrency, durationMs, workers, requests, errors, seconds, latencies }) {
   latencies.sort((a, b) => a - b);
-  const seconds = (measuredEnd - measuredStart) / 1000;
   return {
     url,
     concurrency,
+    workers,
     durationMs,
-    requests: completed,
+    requests,
     errors,
-    rps: completed / seconds,
+    seconds,
+    rps: requests / seconds,
     latencyMs: {
       mean: latencies.length ? latencies.reduce((a, b) => a + b, 0) / latencies.length : 0,
       p50: percentile(latencies, 50),
@@ -105,17 +120,55 @@ export async function runLoad({ url, concurrency, durationMs, warmupMs, expected
   };
 }
 
-if (import.meta.url === pathToFileURL(path.resolve(process.argv[1] ?? '')).href || process.argv[1]?.endsWith('loadgen.mjs')) {
-  const url = arg('url', 'http://127.0.0.1:4101/api/health');
-  const concurrency = Number(arg('concurrency', '64'));
-  const duration = Number(arg('duration', '5'));
-  const warmup = Number(arg('warmup', '1'));
-  const result = await runLoad({
-    url,
-    concurrency,
-    durationMs: duration * 1000,
-    warmupMs: warmup * 1000,
+async function runChild(payload) {
+  const { stdout } = await execFileAsync(
+    process.execPath,
+    [fileURLToPath(import.meta.url), '--child-json', JSON.stringify(payload)],
+    { maxBuffer: 256 * 1024 * 1024, timeout: payload.warmupMs + payload.durationMs + 120000 },
+  );
+  return JSON.parse(stdout);
+}
+
+export async function runMultiLoad({
+  url,
+  concurrency,
+  durationMs,
+  warmupMs,
+  expectedStatus = 200,
+  workersCount = 1,
+}) {
+  if (workersCount <= 1) {
+    const one = await runLoad({ url, concurrency, durationMs, warmupMs, expectedStatus });
+    return summarize({ url, concurrency, durationMs, workers: 1, ...one });
+  }
+  const payload = { url, concurrency, durationMs, warmupMs, expectedStatus };
+  const parts = await Promise.all(Array.from({ length: workersCount }, () => runChild(payload)));
+  const latencies = [];
+  let requests = 0;
+  let errors = 0;
+  let seconds = 0;
+  for (const part of parts) {
+    requests += part.requests;
+    errors += part.errors;
+    seconds = Math.max(seconds, part.seconds);
+    for (const value of part.latencies) latencies.push(value);
+  }
+  return summarize({ url, concurrency, durationMs, workers: workersCount, requests, errors, seconds, latencies });
+}
+
+const isChild = process.argv.includes('--child-json');
+if (isChild) {
+  const payload = JSON.parse(process.argv[process.argv.indexOf('--child-json') + 1]);
+  const one = await runLoad(payload);
+  process.stdout.write(JSON.stringify(one));
+} else if (import.meta.url === pathToFileURL(path.resolve(process.argv[1] ?? '')).href || process.argv[1]?.endsWith('loadgen.mjs')) {
+  const result = await runMultiLoad({
+    url: arg('url', 'http://127.0.0.1:4101/api/health'),
+    concurrency: Number(arg('concurrency', '32')),
+    durationMs: Number(arg('duration', '5')) * 1000,
+    warmupMs: Number(arg('warmup', '1')) * 1000,
     expectedStatus: Number(arg('status', '200')),
+    workersCount: Number(arg('workers', '4')),
   });
   console.log(JSON.stringify(result));
 }
