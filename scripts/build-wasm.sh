@@ -25,5 +25,6 @@ if [ ! -f examples/demo-app/dist/demo.wasm ]; then
 fi
 
 cp examples/demo-app/dist/demo.wasm examples/next-app/public/demo.wasm
+chmod 644 examples/demo-app/dist/demo.wasm examples/next-app/public/demo.wasm
 
 echo "build-wasm: built examples/demo-app/dist/demo.wasm and copied it to examples/next-app/public/demo.wasm"
