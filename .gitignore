@@ -1,0 +1,10 @@
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+.blood/
+packages/*/dist/
+coverage/
+*.log
+.DS_Store
+__pycache__/

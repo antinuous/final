@@ -1,0 +1,9 @@
+Package {
+    name: "demo"
+    version: "0.1.0"
+    entry: "demo.main"
+    ffi: Ffi { symbols: ["blood_fw_call"] }
+    deps: [
+        Dep { name: "web", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

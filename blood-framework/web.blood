@@ -1,0 +1,353 @@
+/// blood-web: the reusable Blood-side HTTP framework the demo application imports.
+///
+/// It wraps `pkg/http`'s in-memory application pipeline (`http.App`, `http.call_raw`) with
+/// consistent JSON errors, response builders, request readers (path params, query parameters,
+/// JSON bodies), CORS and bearer-auth middleware helpers, and the wire serializer used by
+/// the WASM ABI (`blood_fw_call`).
+namespace web
+
+/// Framework identity reported by `/api/health` and [[framework_name]].
+pub const FRAMEWORK_NAME: str = "blood-web"
+
+/// Header values the demo application's CORS routes advertise.
+pub const CORS_ALLOW_ORIGIN: str = "*"
+pub const CORS_ALLOW_METHODS: str = "GET, POST, OPTIONS"
+pub const CORS_ALLOW_HEADERS: str = "content-type, authorization"
+
+@derive(std.Json)
+priv struct ErrorPayload {
+    error: str,
+}
+
+/// Returns the framework's name (`"blood-web"`).
+pub fn framework_name() -> str {
+    FRAMEWORK_NAME
+}
+
+/// The canonical reason phrase for a response status code.
+priv fn reason_phrase(status: u16) -> str {
+    match status {
+        100u16 => "Continue",
+        101u16 => "Switching Protocols",
+        200u16 => "OK",
+        201u16 => "Created",
+        202u16 => "Accepted",
+        204u16 => "No Content",
+        206u16 => "Partial Content",
+        301u16 => "Moved Permanently",
+        302u16 => "Found",
+        303u16 => "See Other",
+        304u16 => "Not Modified",
+        307u16 => "Temporary Redirect",
+        308u16 => "Permanent Redirect",
+        400u16 => "Bad Request",
+        401u16 => "Unauthorized",
+        403u16 => "Forbidden",
+        404u16 => "Not Found",
+        405u16 => "Method Not Allowed",
+        408u16 => "Request Timeout",
+        409u16 => "Conflict",
+        410u16 => "Gone",
+        411u16 => "Length Required",
+        412u16 => "Precondition Failed",
+        413u16 => "Content Too Large",
+        414u16 => "URI Too Long",
+        415u16 => "Unsupported Media Type",
+        416u16 => "Range Not Satisfiable",
+        422u16 => "Unprocessable Content",
+        429u16 => "Too Many Requests",
+        431u16 => "Request Header Fields Too Large",
+        500u16 => "Internal Server Error",
+        501u16 => "Not Implemented",
+        502u16 => "Bad Gateway",
+        503u16 => "Service Unavailable",
+        504u16 => "Gateway Timeout",
+        505u16 => "HTTP Version Not Supported",
+        _ => "Unknown",
+    }
+}
+
+/// Serializes one `http.TestRes` as an HTTP/1.1 wire response into `out`.
+///
+/// The emitted message is a status line, every application header carried by `res` except
+/// framing headers this serializer owns (`Connection`, `Transfer-Encoding`, and existing
+/// `Content-Length`, which is preserved when present so a HEAD response keeps the GET body
+/// length), then `Content-Length` and `Connection: close`, a blank line, and the body bytes.
+/// Returns the number of bytes written when they fit, or a negative value whose magnitude is
+/// the required output capacity when `out` is too small. Never writes past `out.len`.
+pub fn serialize_response(res: http.TestRes, mut out: [u8]) -> i64 {
+    let status: u16 = if res.status >= 100u16 && res.status <= 599u16 { res.status } else { 500u16 }
+    let tx: std.bytes.Bytes = std.bytes.Bytes.with_capacity(res.body.len() + 256u64)
+    tx.push_str("HTTP/1.1 ")
+    tx.push_u64(status.to_u64())
+    tx.push_byte(32u8)
+    tx.push_str(reason_phrase(status))
+    tx.push_str("\r\n")
+    let existing_length: str = ""
+    for i in 0..res.headers.len() {
+        let name_ok_cl: bool = res.headers[i].0.eq_ignore_ascii_case("content-length")
+        let name_ok_conn: bool = res.headers[i].0.eq_ignore_ascii_case("connection")
+        let name_ok_te: bool = res.headers[i].0.eq_ignore_ascii_case("transfer-encoding")
+        let name_ok_date: bool = res.headers[i].0.eq_ignore_ascii_case("date")
+        if name_ok_cl {
+            if existing_length.len == 0u64 {
+                existing_length = res.headers[i].1.clone()
+            }
+        } else if name_ok_conn || name_ok_te || name_ok_date {
+            // Framing headers are written below; Date comes from the runtime when served.
+        } else {
+            tx.push_str(res.headers[i].0)
+            tx.push_str(": ")
+            tx.push_str(res.headers[i].1)
+            tx.push_str("\r\n")
+        }
+    }
+    tx.push_str("Content-Length: ")
+    if existing_length.len > 0u64 {
+        tx.push_str(existing_length)
+    } else {
+        tx.push_u64(res.body.len())
+    }
+    tx.push_str("\r\nConnection: close\r\n\r\n")
+    tx.push_bytes(res.body.view_of())
+    let need: u64 = tx.len()
+    if need > out.len {
+        return 0i64 - need.to_i64()
+    }
+    for i in 0..need {
+        out[i] = tx.byte(i)
+    }
+    need.to_i64()
+}
+
+/// Runs one complete HTTP/1.1 request through the provided `http.App` and serializes the
+/// response bytes into `out` (the WASM ABI entry helper).
+pub fn call(req: [u8], mut out: [u8]) -> i64 needs { http.App } {
+    let res: http.TestRes = http.call_raw(req, http.Config {})
+    serialize_response(res, mut out)
+}
+
+/// A JSON error object (`{"error":"<code>"}`) with the given status.
+pub fn json_error(status: u16, code: str) -> http.Response {
+    let payload: ErrorPayload = ErrorPayload { error: code.clone() }
+    http.Response.json(status, payload)
+}
+
+/// `404` JSON `{"error":"not_found"}`.
+pub fn not_found() -> http.Response {
+    json_error(404u16, "not_found")
+}
+
+/// `405` JSON `{"error":"method_not_allowed"}` carrying `Allow: <allow>`.
+pub fn method_not_allowed(allow: str) -> http.Response {
+    let base: http.Response = json_error(405u16, "method_not_allowed")
+    with_header(move base, "Allow", allow)
+}
+
+/// `500` JSON `{"error":"internal"}`.
+pub fn internal_error() -> http.Response {
+    json_error(500u16, "internal")
+}
+
+/// `400` JSON `{"error":"bad_request"}`.
+pub fn bad_request() -> http.Response {
+    json_error(400u16, "bad_request")
+}
+
+/// `401` JSON `{"error":"unauthorized"}` carrying `WWW-Authenticate: Bearer`.
+pub fn unauthorized() -> http.Response {
+    let base: http.Response = json_error(401u16, "unauthorized")
+    with_header(move base, "WWW-Authenticate", "Bearer")
+}
+
+/// Redirect response with `Location: <location>` and an empty body.
+pub fn redirect(status: u16, location: str) -> http.Response {
+    let base: http.Response = http.Response.empty(status)
+    with_header(move base, "Location", location)
+}
+
+/// `204 No Content` with an empty body.
+pub fn no_content() -> http.Response {
+    http.Response.no_content()
+}
+
+/// Replaces (or adds) one header on `res` through `http.Response.with_header`.
+pub fn with_header(move res: http.Response, name: str, value: str) -> http.Response {
+    http.Response.with_header(move res, name, value)
+}
+
+/// Adds the demo table's CORS response headers to `res`.
+pub fn cors_headers(move res: http.Response) -> http.Response {
+    let r1: http.Response = http.Response.with_header(move res, "Access-Control-Allow-Origin", CORS_ALLOW_ORIGIN)
+    let r2: http.Response = http.Response.with_header(move r1, "Access-Control-Allow-Methods", CORS_ALLOW_METHODS)
+    http.Response.with_header(move r2, "Access-Control-Allow-Headers", CORS_ALLOW_HEADERS)
+}
+
+/// `204 No Content` plus the CORS response headers.
+pub fn cors_preflight() -> http.Response {
+    cors_headers(no_content())
+}
+
+/// `None` when `req` carries `Authorization: Bearer <token>`; otherwise `Some(401)` with
+/// `WWW-Authenticate: Bearer`.
+pub fn require_bearer(req: http.Request, token: str) -> Option<http.Response> {
+    match req.bearer() {
+        .Some(value) => {
+            if value == token {
+                .None
+            } else {
+                .Some(unauthorized())
+            }
+        },
+        .None => .Some(unauthorized()),
+    }
+}
+
+/// Middleware before hook: short-circuits an OPTIONS request with a CORS preflight response;
+/// returns `None` for every other method so normal routing continues.
+pub fn cors_before(req: http.Request) -> Option<http.Response> {
+    if req.method() is .Options {
+        .Some(cors_preflight())
+    } else {
+        .None
+    }
+}
+
+/// Middleware after hook: adds the demo CORS headers to a response.
+pub fn cors_after(move res: http.Response) -> http.Response {
+    cors_headers(move res)
+}
+
+/// Turns the router's built-in 404/405 outcome into the framework's JSON error responses.
+/// Returns `None` when the request matched a route and should be handled normally.
+pub fn route_error(req: http.Request) -> Option<http.Response> {
+    if req.match_status == 405u16 {
+        return .Some(method_not_allowed(req.allow))
+    }
+    if req.match_status == 404u16 || req.route_id == http.NO_ROUTE {
+        return .Some(not_found())
+    }
+    .None
+}
+
+/// Returns the path parameter at positional slot `idx` (a decoded UTF-8 string), or `None`.
+pub fn path_param(req: http.Request, idx: u64) -> Option<str> {
+    req.param(idx)
+}
+
+priv fn hex_digit_value(b: u8) -> Option<u8> {
+    if b >= 48u8 && b <= 57u8 {
+        .Some(b - 48u8)
+    } else if b >= 97u8 && b <= 102u8 {
+        .Some(b - 87u8)
+    } else if b >= 65u8 && b <= 70u8 {
+        .Some(b - 55u8)
+    } else {
+        .None
+    }
+}
+
+priv fn decode_query_component(raw: [u8]) -> Option<str> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(raw.len)
+    let i: u64 = 0u64
+    while i < raw.len {
+        let b: u8 = raw[i]
+        if b == 43u8 {
+            out.push_byte(32u8)
+            i += 1u64
+        } else if b == 37u8 && i + 2u64 < raw.len {
+            let hi: Option<u8> = hex_digit_value(raw[i + 1u64])
+            let lo: Option<u8> = hex_digit_value(raw[i + 2u64])
+            if hi is .Some(h) {
+                if lo is .Some(l) {
+                    out.push_byte((h << 4) | l)
+                    i += 3u64
+                } else {
+                    out.push_byte(b)
+                    i += 1u64
+                }
+            } else {
+                out.push_byte(b)
+                i += 1u64
+            }
+        } else {
+            out.push_byte(b)
+            i += 1u64
+        }
+    }
+    try {
+        Option<str>.Some(std.text.from_utf8_slice(out.view_of())?)
+    } catch {
+        std.Malformed { .. } => Option<str>.None,
+    }
+}
+
+/// Value of query parameter `name` from `req`'s request target, percent-decoded (`+` is a
+/// space), or `None` when absent. The first matching parameter wins.
+pub fn query_param(req: http.Request, name: str) -> Option<str> {
+    let raw: [u8] = req.query()
+    let start: u64 = 0u64
+    while start <= raw.len {
+        let end: u64 = start
+        while end < raw.len && raw[end] != 38u8 {
+            end += 1u64
+        }
+        let eq: u64 = start
+        while eq < end && raw[eq] != 61u8 {
+            eq += 1u64
+        }
+        let key_opt: Option<str> = decode_query_component(raw[start..eq])
+        if key_opt is .Some(key) {
+            if key == name {
+                if eq < end {
+                    return decode_query_component(raw[eq + 1u64..end])
+                }
+                return .Some("")
+            }
+        }
+        if end >= raw.len {
+            break
+        }
+        start = end + 1u64
+    }
+    .None
+}
+
+/// Whether the request target's query contains `name`.
+pub fn query_has(req: http.Request, name: str) -> bool {
+    query_param(req, name) is .Some(_)
+}
+
+/// Decodes the request body as JSON into `T`, or returns `None` when the body is malformed.
+pub fn json_body<T: std.Json>(req: http.Request) -> Option<T> {
+    try {
+        Option<T>.Some(std.json.decode_bytes<T>(req.body_bytes())?)
+    } catch {
+        std.json.Bad { .. } => Option<T>.None,
+    }
+}
+
+/// The request body decoded as UTF-8 text (invalid sequences replaced lossily).
+pub fn body_text(req: http.Request) -> str {
+    std.text.from_utf8_lossy(req.body_bytes())
+}
+
+/// JSON response helper (`application/json`) at `status`.
+pub fn json_response<T: std.Json>(status: u16, value: T) -> http.Response {
+    http.Response.json(status, value)
+}
+
+/// Plain-text response helper (`text/plain`).
+pub fn text_response(status: u16, text: str) -> http.Response {
+    http.Response.text(status, text.clone())
+}
+
+/// Binary response helper (`application/octet-stream`).
+pub fn bytes_response(status: u16, move bytes: Vec<u8>) -> http.Response {
+    http.Response.bytes(status, move bytes)
+}
+
+/// Empty response helper at `status`.
+pub fn empty_response(status: u16) -> http.Response {
+    http.Response.empty(status)
+}

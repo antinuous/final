@@ -1,0 +1,18 @@
+{
+  "name": "blood-web-monorepo",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "examples/next-app",
+    "bench/next-native"
+  ],
+  "scripts": {
+    "wasm:build": "bash scripts/build-wasm.sh",
+    "assets:render": "python3 scripts/render-assets.py",
+    "typecheck": "npm --workspace packages/core run typecheck && npm --workspace packages/next run typecheck && npm --workspace blood-web-next-example run typecheck",
+    "test": "bash scripts/test-all.sh",
+    "bench": "node bench/run-bench.mjs",
+    "bench:video": "python3 bench/render-video.py"
+  }
+}
