@@ -1,0 +1,27 @@
+{
+  "name": "final-bench-vinext-native",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite dev",
+    "build": "vite build",
+    "start": "vinext start"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-server-dom-webpack": "19.3.1",
+    "vinext": "1.4.9"
+  },
+  "devDependencies": {
+    "@mdx-js/rollup": "^3.0.0",
+    "@types/node": "22.20.8",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "^6.0.0",
+    "@vitejs/plugin-rsc": "^0.5.37",
+    "typescript": "5.9.3",
+    "vite": "^8.0.0"
+  }
+}

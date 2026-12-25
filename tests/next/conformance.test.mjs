@@ -6,7 +6,7 @@
 //
 // Usage:
 //   cd examples/next-app && npm run build
-//   node --test tests/next
+//   node --test tests/next/conformance.test.mjs
 //
 // Environment:
 //   PORT  optional port for the production server (default: a free port)

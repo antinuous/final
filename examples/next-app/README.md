@@ -30,7 +30,7 @@ npm run dev        # Next.js dev server
 npm run build      # production build (.next)
 npm run start      # production server
 npm run typecheck  # tsc --noEmit
-npm test           # next build && node --test ../../tests/next
+npm test           # next build && node --test ../../tests/next/conformance.test.mjs
 ```
 
 `npm test` builds the production bundle and then runs the Node conformance

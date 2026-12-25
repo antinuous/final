@@ -9,7 +9,7 @@ Naming: `Blood` refers to the language, runtime, and ABI (Blood compiler, `blood
 - Blood compiler 0.0.22 on `PATH` (`$HOME/.blood/bin`), with `clang` and `wasm-ld` available for the `wasm32` target.
 - Blood's `http` package is fetched by `blood pkg lock` at the compiler tag; it compiles to `wasm32-unknown-unknown --emit cdylib`.
 - The demo app is `examples/demo-app/` (package `demo`, entry `demo.main`). It implements the full API surface below and builds to `examples/demo-app/dist/demo.wasm` (~398 KB, zero WASM imports), which is copied to `examples/next-app/public/demo.wasm`.
-- Built and verified with Node 20.19.2 and npm, Next.js 16.5.3, React 19.3.1.
+- Built and verified with Node 24.24.0 and npm (the packages support Node 20+), Next.js 16.5.3, React 19.3.1, Vinext 1.4.9.
 
 ## WASM ABI v1
 
@@ -141,5 +141,5 @@ export function createApiHandler(app: BloodApp, options?: { basePath?: string })
 2. `scripts/build-wasm.sh` builds `examples/demo-app/dist/demo.wasm` and copies it to `examples/next-app/public/demo.wasm`.
 3. `packages/core`: `npm run typecheck && npm run build && npm test` passes. Its four tests cover the `createNodeListener` fast path against the real demo wasm: Node keep-alive framing, repeated `Set-Cookie` headers, binary bytes, request bodies with items state, and HEAD/404/405.
 4. `packages/next`: `npm run typecheck` (and `npm run build`) passes.
-5. Next.js conformance is the main gate: `npm run build` in `examples/next-app` succeeds, and `node --test tests/next` starts the real Next.js production server and checks the full demo contract over HTTP (health, hello, echo, mirror, items, cookies, binary, 302/204/401/404/405/500, CORS, HEAD, 70 KB echo, and sequential items state).
+5. Next.js conformance is the main gate: `npm run build` in `examples/next-app` succeeds, and `node --test tests/next/conformance.test.mjs` starts the real Next.js production server and checks the full demo contract over HTTP (health, hello, echo, mirror, items, cookies, binary, 302/204/401/404/405/500, CORS, HEAD, 70 KB echo, and sequential items state).
 6. Everything is orchestrated end to end: `npm test` at the repository root runs `scripts/test-all.sh` (all stages above); `npm run wasm:build` runs `scripts/build-wasm.sh`. Own unit tests stay minimal on purpose; new contract coverage belongs in `tests/next`.

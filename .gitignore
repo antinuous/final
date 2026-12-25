@@ -10,3 +10,4 @@ coverage/
 __pycache__/
 bench/still.png
 bench/balls-still.png
+bench/vinext-native/dist/

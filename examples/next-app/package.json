@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "next build && node --test ../../tests/next"
+    "test": "next build && node --test ../../tests/next/conformance.test.mjs"
   },
   "dependencies": {
     "@final/core": "*",

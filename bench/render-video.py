@@ -32,18 +32,18 @@ SCENES = [
     ("outro", 23.0, 26.0),
 ]
 
-TARGETS = ["final (wasm)", "next.js + final (wasm)", "next.js (typescript route)"]
+TARGETS = ["final (wasm)", "next.js (typescript route)", "vinext (typescript route)"]
 DISPLAY = {
     "final (wasm)": "final (wasm)",
-    "next.js + final (wasm)": "next.js + final",
     "next.js (typescript route)": "next.js (typescript)",
+    "vinext (typescript route)": "vinext",
 }
 COLORS = {
     "final (wasm)": DROP,
-    "next.js + final (wasm)": MUTED,
     "next.js (typescript route)": (107, 105, 99),
+    "vinext (typescript route)": (205, 203, 198),
 }
-CONFIG = {"totalConnections": 128, "trials": 3, "durationSec": 5, "node": "20", "next": "16"}
+CONFIG = {"totalConnections": 128, "trials": 3, "durationSec": 5, "node": "24", "next": "16", "vinext": "1"}
 
 
 def count_matches(rel_path: str, pattern: str) -> int:
@@ -108,7 +108,14 @@ def scene_setup(scene, d, local, t, data):
         f"{CONFIG['totalConnections']} connections · {CONFIG['durationSec']} s · median of {CONFIG['trials']} runs",
         MUTED,
     )
-    rise(d, local, 0.41, (120, 328), f"node {CONFIG['node']} · loopback · next.js {CONFIG['next']}", MUTED)
+    rise(
+        d,
+        local,
+        0.41,
+        (120, 328),
+        f"node {CONFIG['node']} · loopback · next.js {CONFIG['next']} · vinext {CONFIG['vinext']}",
+        MUTED,
+    )
     tile_p = appear(local, 0.5, 0.5)
     ty = 450 + 26 * (1.0 - tile_p)
     d.rounded_rectangle([160, ty, 1760, ty + 260], radius=18, fill=mix(BG, TILE, tile_p), outline=mix(BG, HAIRLINE, tile_p), width=2)
@@ -169,30 +176,26 @@ def scene_latency(scene, d, local, t, data):
 
 def scene_compat(scene, d, local, t, data):
     title(d, local, "api compatible")
-    rows = [("final (wasm)", 180, -1), ("next.js + final", 460, 1)]
-    for label, y, direction in rows:
-        p = appear(local, 0.15 if direction < 0 else 0.4, 0.5)
+    rows = [("final (wasm)", 158, -1), ("next.js (typescript)", 384, 1), ("vinext", 610, -1)]
+    for idx, (label, y, direction) in enumerate(rows):
+        p = appear(local, 0.15 + idx * 0.16, 0.5)
         dx = direction * 34 * (1.0 - p)
         text(d, (120 + dx, y), label, mix(BG, INK, p))
         text(d, (1800 + dx, y), "GET /api/health", mix(BG, MUTED, p), "ra")
         d.rounded_rectangle(
-            [120 + dx, y + 58, 1800 + dx, y + 238],
+            [120 + dx, y + 54, 1800 + dx, y + 196],
             radius=18,
             fill=mix(BG, TILE, p),
             outline=mix(BG, HAIRLINE, p),
             width=2,
         )
-        text(d, (164 + dx, y + 86), "200  application/json", mix(BG, INK, p))
-        text(d, (164 + dx, y + 148), '{"status":"ok","framework":"final"}', mix(BG, INK, p))
-    match_p = vc.ease_out((local - 0.9) / 0.55)
-    if match_p > 0:
-        half = 63 * match_p
-        d.rectangle([960 - half, 396, 960 + half, 400], fill=DROP)
-    p1 = appear(local, 1.25, 0.45)
+        text(d, (164 + dx, y + 78), "200  application/json", mix(BG, INK, p))
+        text(d, (164 + dx, y + 134), '{"status":"ok","framework":"final"}', mix(BG, INK, p))
+    p1 = appear(local, 1.15, 0.45)
     parts = [f"{name}  {int(round(count * p1))}/{count}" for name, count in conformance_counts()]
-    text(d, (120, 758), "  ·  ".join(parts), mix(BG, INK, p1))
-    rise(d, local, 1.45, (120, 826), "same routes · same status · same bytes", MUTED)
-    rise(d, local, 1.65, (120, 960), "every check runs against the real wasm and the real next.js server", MUTED)
+    text(d, (120, 862), "  ·  ".join(parts), mix(BG, INK, p1))
+    rise(d, local, 1.3, (120, 916), "same routes · same status · same bytes", MUTED)
+    rise(d, local, 1.45, (120, 966), "every check runs against the real wasm and the real next.js server", MUTED)
 
 
 def scene_outro(scene, d, local, t, data):
@@ -228,6 +231,7 @@ def load_data(results_path: Path):
     CONFIG["durationSec"] = config.get("durationSec", CONFIG["durationSec"])
     CONFIG["node"] = str(payload.get("environment", {}).get("node", "")).lstrip("v") or CONFIG["node"]
     CONFIG["next"] = str(payload.get("versions", {}).get("next", CONFIG["next"]))
+    CONFIG["vinext"] = str(payload.get("versions", {}).get("vinext", CONFIG["vinext"]))
     for target in TARGETS:
         for endpoint in ("/api/health", "/api/hello/ada"):
             if (target, endpoint) not in table:

@@ -140,7 +140,7 @@ real `IncomingMessage`/`ServerResponse` objects as well as test doubles.
 ## Runtimes
 
 - **Node runtime — verified.** `examples/next-app` runs on Next.js 16.5.3 with
-  React 19.3.1, Node 20.19.2. `npm run build` succeeds and `node --test tests/next`
+  React 19.3.1, Node 24.24.0. `npm run build` succeeds and `node --test tests/next/conformance.test.mjs`
   starts the production server and checks the full demo API contract over HTTP
   (health, hello, echo, items, cookies, binary, mirror, CORS, auth, redirect,
   204/HEAD, error routes, 70 KB and chunked request bodies, Connection-nominated

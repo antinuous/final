@@ -5,8 +5,7 @@
   "workspaces": [
     "packages/*",
     "examples/next-app",
-    "bench/next-native",
-    "bench/frameworks"
+    "bench/next-native"
   ],
   "scripts": {
     "wasm:build": "bash scripts/build-wasm.sh",

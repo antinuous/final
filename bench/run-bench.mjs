@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// Runs the benchmark: every target answers the same two routes with the same JSON.
+// Runs the benchmark: final (wasm), Next.js, and Vinext answer the same two routes with the same JSON.
 //   final (wasm)                 plain node:http server + @final/core/node + demo.wasm
-//   fastify / express / hono / koa   idiomatic servers in bench/frameworks
-//   next.js + final (wasm)       examples/next-app (Next.js route handler -> WASM)
-//   next.js (typescript route)   bench/next-native (plain TypeScript route handlers)
+//   next.js (typescript route)   bench/next-native (Next.js App Router route handlers)
+//   vinext (typescript route)    bench/vinext-native (Vinext on Vite, same route handlers)
 // Every target is validated against the expected responses before measuring.
 // Writes bench/results.json and prints a summary table.
 //
+// Requires Node 22+ (Vinext's minimum); Node 24 is the tested version.
 // Usage: node bench/run-bench.mjs [--trials 3] [--duration 5] [--warmup 1] [--concurrency 32] [--load-workers 4]
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -24,6 +24,11 @@ const requireFromRoot = createRequire(path.join(repoRoot, 'package.json'));
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
   return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : fallback;
+}
+
+const nodeMajor = Number(process.versions.node.split('.')[0]);
+if (nodeMajor < 22) {
+  throw new Error(`benchmark requires Node 22+ for Vinext (this is ${process.version}); run with Node 24 on PATH`);
 }
 
 const trials = Number(arg('trials', '3'));
@@ -50,7 +55,7 @@ function freePort() {
         reject(new Error('could not allocate a free port'));
         return;
       }
-      const { port } = address;
+      const port = address.port;
       server.close((error) => (error ? reject(error) : resolve(port)));
     });
   });
@@ -67,11 +72,21 @@ function nextBin(appDir) {
   throw new Error(`cannot find next CLI for ${appDir}`);
 }
 
+function vinextBin(appDir) {
+  const pkgPath = path.join(appDir, 'node_modules', 'vinext', 'package.json');
+  if (!existsSync(pkgPath)) {
+    throw new Error(`vinext is not installed in ${appDir}; run npm install there with Node 22+`);
+  }
+  const bin = JSON.parse(readFileSync(pkgPath, 'utf8')).bin?.vinext;
+  if (typeof bin !== 'string') throw new Error('cannot find the vinext CLI entry in its package.json');
+  return path.join(appDir, 'node_modules', 'vinext', bin);
+}
+
 async function waitForReady(port, proc, timeoutMs = 60000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (proc.child.exitCode !== null) {
-      throw new Error(`server exited before ready\n${proc.getLog().slice(-2000)}`);
+      throw new Error(`server exited before ready\n${proc.log.slice(-2000)}`);
     }
     try {
       const res = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(2000) });
@@ -86,11 +101,7 @@ async function waitForReady(port, proc, timeoutMs = 60000) {
 }
 
 function startProcess(label, command, args, cwd) {
-  const child = spawn(command, args, {
-    cwd,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    detached: !WINDOWS,
-  });
+  const child = spawn(command, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: !WINDOWS });
   const proc = { label, child, stopping: false, log: '' };
   child.stdout.on('data', (d) => { proc.log += d.toString(); });
   child.stderr.on('data', (d) => { proc.log += d.toString(); });
@@ -122,10 +133,6 @@ function stopProcess(proc) {
   }, 1500).unref();
 }
 
-function frameworkServer(file) {
-  return (port) => startProcess(file, process.execPath, [path.join(here, 'frameworks', file), String(port)], repoRoot);
-}
-
 function nextServer(appDir, label, missingMessage) {
   return (port) => {
     if (!existsSync(path.join(appDir, '.next', 'BUILD_ID'))) {
@@ -135,22 +142,18 @@ function nextServer(appDir, label, missingMessage) {
   };
 }
 
+function vinextServer(port) {
+  const appDir = path.join(here, 'vinext-native');
+  if (!existsSync(path.join(appDir, 'dist', 'server'))) {
+    throw new Error('bench/vinext-native is not built; run `npm run build` in it with Node 22+ first');
+  }
+  return startProcess('vinext-native', process.execPath, [vinextBin(appDir), 'start', '-p', String(port), '-H', '127.0.0.1'], appDir);
+}
+
 const targets = [
   {
     name: 'final (wasm)',
     start: (port) => startProcess('final-server', process.execPath, [path.join(here, 'servers', 'final-server.mjs'), '--port', String(port)], repoRoot),
-  },
-  { name: 'fastify', start: frameworkServer('fastify-server.mjs') },
-  { name: 'express', start: frameworkServer('express-server.mjs') },
-  { name: 'hono', start: frameworkServer('hono-server.mjs') },
-  { name: 'koa', start: frameworkServer('koa-server.mjs') },
-  {
-    name: 'next.js + final (wasm)',
-    start: nextServer(
-      path.join(repoRoot, 'examples', 'next-app'),
-      'next-app',
-      'examples/next-app is not built; run `npm run build` in it first',
-    ),
   },
   {
     name: 'next.js (typescript route)',
@@ -160,6 +163,7 @@ const targets = [
       'bench/next-native is not built; run `npm run build` in it first',
     ),
   },
+  { name: 'vinext (typescript route)', start: vinextServer },
 ];
 
 async function validate(target) {
@@ -174,24 +178,33 @@ async function validate(target) {
   }
 }
 
-function pkgVersion(name) {
+function pkgVersion(baseDir, name) {
+  const candidates = [
+    path.join(baseDir, 'node_modules', name, 'package.json'),
+    path.join(repoRoot, 'node_modules', name, 'package.json'),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      try {
+        return JSON.parse(readFileSync(candidate, 'utf8')).version;
+      } catch {
+        // try the next candidate
+      }
+    }
+  }
   try {
     return JSON.parse(readFileSync(requireFromRoot.resolve(`${name}/package.json`), 'utf8')).version;
   } catch {
-    try {
-      return JSON.parse(readFileSync(path.join(repoRoot, 'node_modules', name, 'package.json'), 'utf8')).version;
-    } catch {
-      return null;
-    }
+    return null;
   }
 }
 
 const distWasm = path.join(repoRoot, 'examples', 'demo-app', 'dist', 'demo.wasm');
 const publicWasm = path.join(repoRoot, 'examples', 'next-app', 'public', 'demo.wasm');
-if (!existsSync(distWasm) || !existsSync(publicWasm)) {
+if (!existsSync(distWasm)) {
   throw new Error('demo.wasm is missing; run `npm run wasm:build` first');
 }
-if (!readFileSync(distWasm).equals(readFileSync(publicWasm))) {
+if (existsSync(publicWasm) && !readFileSync(distWasm).equals(readFileSync(publicWasm))) {
   throw new Error('examples/next-app/public/demo.wasm differs from examples/demo-app/dist/demo.wasm; run `npm run wasm:build`');
 }
 
@@ -236,6 +249,7 @@ try {
   for (const proc of started) stopProcess(proc);
 }
 
+const vinextDir = path.join(here, 'vinext-native');
 const payload = {
   generatedAt: new Date().toISOString(),
   environment: {
@@ -246,12 +260,10 @@ const payload = {
     totalMemoryGiB: Math.round(os.totalmem() / 1024 ** 3),
   },
   versions: {
-    next: pkgVersion('next'),
-    express: pkgVersion('express'),
-    fastify: pkgVersion('fastify'),
-    koa: pkgVersion('koa'),
-    hono: pkgVersion('hono'),
-    '@hono/node-server': pkgVersion('@hono/node-server'),
+    next: pkgVersion(repoRoot, 'next'),
+    vinext: pkgVersion(vinextDir, 'vinext'),
+    vite: pkgVersion(vinextDir, 'vite'),
+    react: pkgVersion(repoRoot, 'react'),
   },
   wasm: { file: 'examples/demo-app/dist/demo.wasm', bytes: statSync(distWasm).size },
   config: {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Render the balls comparison: every framework gets a lane, and its ball moves
-left and right at the measured requests/sec (ball speed is directly proportional
-to the benchmark median). Covers all targets in bench/results.json.
+"""Render the balls comparison: every target gets a lane, and its ball moves left
+and right at the measured requests/sec (ball speed is directly proportional to the
+benchmark median). Covers every target in bench/results.json.
 
 One typeface and one size for every text (OpenMono Regular, 36 px); 16 seconds,
 1920x1080, 30 fps, H.264. Output: bench/balls.mp4 and bench/balls-poster.png.
@@ -24,12 +24,11 @@ mix = vc.mix
 
 DISPLAY = {
     "final (wasm)": "final (wasm)",
-    "next.js + final (wasm)": "next.js + final",
     "next.js (typescript route)": "next.js (typescript)",
+    "vinext (typescript route)": "vinext",
 }
 OTHER_COLORS = [
     INK,
-    (205, 203, 198),
     MUTED,
     (138, 136, 130),
     (112, 110, 105),
@@ -41,13 +40,16 @@ RACE_END = 14.2
 TOTAL = 16.0
 RACE_START = 0.55
 
-LANE_TOP = 210
-LANE_H = 106
+LANE_TOP = 230
+LANE_BOTTOM = 958
 WALL_LEFT = 140
 WALL_RIGHT = 1780
-BALL_R = 19
-BALL_MIN_X = WALL_LEFT + BALL_R + 3
-BALL_MAX_X = WALL_RIGHT - BALL_R - 3
+
+LANE_H = 240
+TRACK_DY = 139
+BALL_R = 28
+BALL_MIN_X = 172
+BALL_MAX_X = 1748
 TRACK_LEN = BALL_MAX_X - BALL_MIN_X
 
 
@@ -56,6 +58,7 @@ def format_int(v: float) -> str:
 
 
 def load_data(results_path: Path):
+    global LANE_H, TRACK_DY, BALL_R, BALL_MIN_X, BALL_MAX_X, TRACK_LEN
     payload = json.loads(results_path.read_text())
     table = {}
     for r in payload["results"]:
@@ -76,6 +79,14 @@ def load_data(results_path: Path):
             color = OTHER_COLORS[min(other_idx, len(OTHER_COLORS) - 1)]
             other_idx += 1
         lanes.append({"name": DISPLAY.get(target, target), "rps": rps, "color": color})
+
+    n = len(lanes)
+    LANE_H = min(240, (LANE_BOTTOM - LANE_TOP) // max(1, n))
+    BALL_R = 28 if n <= 3 else (22 if n <= 5 else 17)
+    TRACK_DY = int(LANE_H * 0.58)
+    BALL_MIN_X = WALL_LEFT + BALL_R + 4
+    BALL_MAX_X = WALL_RIGHT - BALL_R - 4
+    TRACK_LEN = BALL_MAX_X - BALL_MIN_X
     return lanes, payload
 
 
@@ -103,18 +114,19 @@ def draw_race(scene, d, local, lanes, payload):
     d.rectangle([120, 101, 133, 114], fill=mix(BG, DROP, accent_p))
     text(d, (156, 88), "balls comparison · GET /api/health", mix(BG, INK, accent_p))
     text(d, (120, 152), "ball speed = measured requests/sec", mix(BG, MUTED, vc.ease_out((local - 0.1) / 0.4)))
+    text(d, (1800, 152), "final · next.js · vinext", mix(BG, MUTED, vc.ease_out((local - 0.1) / 0.4)), "ra")
 
     max_rps = max(lane["rps"] for lane in lanes)
     speed_per_rps = TRACK_LEN / (0.95 * max_rps)
     race_t = local - RACE_START
 
     for i, lane in enumerate(lanes):
-        p = vc.ease_out((local - 0.05 - i * 0.055) / 0.4)
+        p = vc.ease_out((local - 0.05 - i * 0.09) / 0.4)
         if p <= 0.0:
             continue
         dx = -36 * (1.0 - p)
         top = LANE_TOP + i * LANE_H
-        track_y = top + 76
+        track_y = top + TRACK_DY
         text(d, (120 + dx, top), lane["name"], lane["color"])
         distance = max(0.0, race_t) * lane["rps"] * speed_per_rps
         x, direction, bounces = ball_state(distance)
@@ -127,25 +139,27 @@ def draw_race(scene, d, local, lanes, payload):
         flashing = since_bounce < 0.14
         flash_left = flashing and bounces % 2 == 0
         flash_right = flashing and bounces % 2 == 1
+        wall_half = BALL_R + 12
         d.line(
-            [WALL_LEFT, track_y - 20, WALL_LEFT, track_y + 20],
+            [WALL_LEFT, track_y - wall_half, WALL_LEFT, track_y + wall_half],
             fill=lane["color"] if flash_left else mix(BG, HAIRLINE, p),
             width=6 if flash_left else 2,
         )
         d.line(
-            [WALL_RIGHT, track_y - 20, WALL_RIGHT, track_y + 20],
+            [WALL_RIGHT, track_y - wall_half, WALL_RIGHT, track_y + wall_half],
             fill=lane["color"] if flash_right else mix(BG, HAIRLINE, p),
             width=6 if flash_right else 2,
         )
 
         if p < 1.0:
             continue
+        trail_step = max(14, int(BALL_R * 0.8))
         for k in (3, 2, 1):
-            back_dist = distance - direction * k * 16
+            back_dist = distance - direction * k * trail_step
             if back_dist <= 0:
                 continue
             tx, _, _ = ball_state(back_dist)
-            r = BALL_R - k * 4
+            r = BALL_R - k * max(3, BALL_R // 5)
             col = mix(BG, lane["color"], 0.45 - k * 0.11)
             d.ellipse([tx - r, track_y - r, tx + r, track_y + r], fill=col)
         d.ellipse([x - BALL_R, track_y - BALL_R, x + BALL_R, track_y + BALL_R], fill=lane["color"])
@@ -155,7 +169,7 @@ def draw_race(scene, d, local, lanes, payload):
         f"{config.get('totalConnections', '')} connections · {config.get('durationSec', '')} s · "
         f"median of {config.get('trials', '')} runs · 0 errors"
     )
-    text(d, (120, 990), footer, mix(BG, MUTED, vc.ease_out((local - 0.4) / 0.4)))
+    text(d, (120, 1002), footer, mix(BG, MUTED, vc.ease_out((local - 0.4) / 0.4)))
 
 
 def draw_outro(scene, d, local, lanes):

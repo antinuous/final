@@ -130,10 +130,10 @@ fi
 
 # --- Next.js conformance (real production server over HTTP) -------------------
 if [ -f "$REPO_ROOT/examples/next-app/.next/BUILD_ID" ]; then
-  run_stage "Next.js conformance (node --test tests/next)" "$REPO_ROOT" \
-    node --test tests/next
+  run_stage "Next.js conformance (node --test tests/next/conformance.test.mjs)" "$REPO_ROOT" \
+    node --test tests/next/conformance.test.mjs
 else
-  fail_stage "Next.js conformance (node --test tests/next)" \
+  fail_stage "Next.js conformance (node --test tests/next/conformance.test.mjs)" \
     "examples/next-app/.next/BUILD_ID missing; run the Next.js production build first"
 fi
 

@@ -23,7 +23,7 @@ One module, no WASM imports, no stubs, no mocks. The Next.js conformance suite r
 | `packages/next/` | `@final/next`: App Router `createRouteHandlers` and Pages Router `createApiHandler` |
 | `examples/next-app/` | Next.js 16.5.3 App Router app serving the Blood API through `app/api/[[...path]]/route.ts` |
 | `tests/next/` | Next.js conformance suite against the real production server (24 tests) |
-| `bench/` | Benchmark harness for 7 targets, results, launch video, balls comparison video |
+| `bench/` | Benchmark harness for final, Next.js, and Vinext, results, launch video, balls comparison video |
 | `assets/` | Brand assets in the Blood site style, including the blood-drop GitHub badge, and the OpenMono font |
 | `docs/CONTRACT.md` | The ABI v1, framework, demo API, and adapter contract |
 
@@ -113,7 +113,7 @@ All routes live under `/api/`. See the contract for the full table.
 
 ## Build and test
 
-Requirements: the [Blood](https://blood-lang.org) compiler 0.0.22 with `clang` and `wasm-ld` on `PATH` for the WASM build, Node.js 20+, and npm. Python 3 with Pillow, and `ffmpeg`, are needed only for `npm run assets:render`, `npm run bench:video`, and `npm run bench:balls`.
+Requirements: the [Blood](https://blood-lang.org) compiler 0.0.22 with `clang` and `wasm-ld` on `PATH` for the WASM build, Node.js 24 (the benchmark's Vinext target needs Node 22+; the framework runtime supports Node 20+), and npm. Python 3 with Pillow, and `ffmpeg`, are needed only for `npm run assets:render`, `npm run bench:video`, and `npm run bench:balls`.
 
 ```bash
 npm install
@@ -130,7 +130,7 @@ npm test              # scripts/test-all.sh, the full pipeline
 | `packages/core`: typecheck, build, test | 4 Node-listener tests passed |
 | `packages/next`: typecheck, build | passed |
 | `examples/next-app`: production build | passed |
-| `node --test tests/next` | 24 passed |
+| `node --test tests/next/conformance.test.mjs` | 24 passed |
 
 The Next.js conformance suite is the main gate: it starts the real production server and checks the whole contract over HTTP. Own unit tests are kept to the minimum the conformance suite cannot reach: four tests for the Node listener fast path in `@final/core/node`, and one Blood smoke test for the compiler path. There are no mock WASM modules, hand-written server stubs, or placeholder routes, and no test skips when the toolchain is present.
 
@@ -140,39 +140,31 @@ The Next.js 16.5.3 production server strips `Content-Length` from App Router rou
 
 Two videos are rendered from `bench/results.json`:
 
-- [Launch video](bench/benchmark.mp4): 26 seconds, throughput and latency against Next.js plus API compatibility ([poster](bench/benchmark-poster.png)).
-- [Balls comparison](bench/balls.mp4): 16 seconds, one lane per framework; ball speed is the measured requests/sec, with a live bounce count ([poster](bench/balls-poster.png)).
+- [Launch video](bench/benchmark.mp4): 26 seconds, throughput and latency of final against Next.js and Vinext, plus API compatibility ([poster](bench/benchmark-poster.png)).
+- [Balls comparison](bench/balls.mp4): 16 seconds, one lane each for final, Next.js, and Vinext; ball speed is the measured requests/sec, with a live bounce count ([poster](bench/balls-poster.png)).
 
 Both use OpenMono Regular at a single 36 px size on the Blood site palette.
 
 [![final benchmark video](bench/benchmark-poster.png)](bench/benchmark.mp4)
 [![final balls comparison](bench/balls-poster.png)](bench/balls.mp4)
 
-Seven targets answer the same two routes with the same bytes, and each is validated for status and body before measuring:
+Three targets answer the same two routes with the same bytes, and each is validated for status and body before measuring:
 
 | Target | Server |
 |---|---|
 | `final (wasm)` | `bench/servers/final-server.mjs`: `node:http` + `createNodeListener` from `@final/core/node` on `demo.wasm` |
-| `fastify` | `bench/frameworks/fastify-server.mjs`, Fastify 5.12.10 |
-| `express` | `bench/frameworks/express-server.mjs`, Express 5.3.0 |
-| `hono` | `bench/frameworks/hono-server.mjs`, Hono 4.13.28 on `@hono/node-server` 1.19.20 |
-| `koa` | `bench/frameworks/koa-server.mjs`, Koa 3.3.1 (path dispatch in app middleware, Koa has no router) |
-| `next.js + final (wasm)` | `examples/next-app` production server (`next start`), route handler backed by the same WASM module |
-| `next.js (typescript route)` | `bench/next-native`, plain TypeScript route handlers returning the same JSON |
+| `next.js (typescript route)` | `bench/next-native`: Next.js 16.5.3 App Router with plain TypeScript route handlers |
+| `vinext (typescript route)` | `bench/vinext-native`: Vinext 1.4.9 on Vite 8.4.6 with the same TypeScript route handlers |
 
-Method: same machine and container, Node v20.19.2, loopback HTTP, 128 keep-alive connections (4 client worker processes x 32), 5 seconds per trial after a 1-second warmup, 3 trials, median reported, zero errors in every trial. Host speed varies between sessions: earlier runs of the same harness on a busier container measured roughly half these values for every target. Reproduce with `npm run bench` after `npm test` (it builds the workspace packages and the Next.js example) and `npm --prefix bench/next-native run build`; see `bench/README.md` for the individual steps.
+Method: same machine and container, Node v24.24.0, loopback HTTP, 128 keep-alive connections (4 client worker processes x 32), 5 seconds per trial after a 1-second warmup, 3 trials, median reported, zero errors in every trial. Host speed varies between sessions: earlier runs of the same harness on a busier container measured less than half these values for final. Reproduce with `npm run bench` after `npm test` (it builds the workspace packages), `npm --prefix bench/next-native run build`, and `npm install && npm run build` in `bench/vinext-native` (with Node 22+); see `bench/README.md` for the individual steps.
 
 | Target | `GET /api/health` | p50 | p99 | `GET /api/hello/ada` |
 |---|---|---|---|---|
-| fastify | 39,358 req/s | 3.02 ms | 6.58 ms | 39,455 req/s |
-| hono | 37,389 req/s | 3.20 ms | 7.04 ms | 35,724 req/s |
-| koa | 33,315 req/s | 3.61 ms | 7.74 ms | 33,007 req/s |
-| final (wasm) | 23,682 req/s | 5.14 ms | 10.93 ms | 23,678 req/s |
-| express | 8,821 req/s | 14.00 ms | 26.53 ms | 8,526 req/s |
-| next.js (typescript route) | 1,741 req/s | 70.39 ms | 125.83 ms | 1,658 req/s |
-| next.js + final (wasm) | 1,536 req/s | 79.52 ms | 142.37 ms | 1,527 req/s |
+| final (wasm) | 28,780 req/s | 4.24 ms | 8.90 ms | 28,347 req/s |
+| next.js (typescript route) | 2,823 req/s | 42.59 ms | 78.35 ms | 2,672 req/s |
+| vinext (typescript route) | 2,450 req/s | 47.71 ms | 113.07 ms | 2,259 req/s |
 
-On this run `final (wasm)` reached 23,682 req/s on `/api/health` and 23,678 req/s on `/api/hello/ada`, more than twice 10,000 req/s. It is 4th of the 7 targets: about 2.7x Express (23,682 vs 8,821) and 13.6x the Next.js TypeScript route (23,682 vs 1,741), while Fastify (39,358) is about 1.7x final. Mounted inside Next.js, the same WASM app lands about 12% below the native TypeScript route (1,536 vs 1,741 req/s), because Next.js's route-handler overhead dominates both. Numbers vary by machine; the harness and raw trials (with per-trial requests, seconds, and latencies) are in `bench/results.json`.
+On this run `final (wasm)` reached 28,780 req/s on `/api/health` and 28,347 req/s on `/api/hello/ada`: about 10.2x the Next.js TypeScript route (2,823 req/s) and 11.7x the Vinext route (2,450 req/s). On `/api/hello/ada` the gap is 10.6x and 12.6x. Vinext tracked its Next.js source within about 13% (2,450 vs 2,823 req/s), with a higher p99. Numbers vary by machine; the harness and raw trials (with per-trial requests, seconds, and latencies) are in `bench/results.json`.
 
 What the benchmark does not measure: TLS, real network latency, multi-route workloads, or memory under sustained load.
 
@@ -191,7 +183,7 @@ examples/next-app/   Next.js 16 example app
 packages/core/       @final/core runtime and Node listener
 packages/next/       @final/next adapters
 tests/next/          Next.js production-server conformance suite
-bench/               Benchmark servers (7 targets), load generator, results, videos, renderers
+bench/               Benchmark servers (final, Next.js, Vinext), load generator, results, videos, renderers
 scripts/             build-wasm.sh, test-all.sh, render-assets.py
 assets/              Brand assets and OpenMono font
 docs/CONTRACT.md     ABI + framework + demo API + adapter contract
