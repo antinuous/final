@@ -164,7 +164,7 @@ def draw_outro(scene, d, local, lanes):
     p = vc.ease_out((local - 0.2) / 0.45)
     text(d, (W / 2, 520 + 18 * (1 - p)), "final", mix(BG, INK, p), "mm")
     p2 = vc.ease_out((local - 0.4) / 0.45)
-    text(d, (W / 2, 598 + 18 * (1 - p2)), "github.com/ricardonunez-io/final", mix(BG, DROP, p2), "mm")
+    text(d, (W / 2, 598 + 18 * (1 - p2)), "github.com/antinuous/final", mix(BG, DROP, p2), "mm")
 
 
 def render_frame(index: int, bg: Image.Image, lanes, payload) -> Image.Image:

@@ -181,7 +181,7 @@ def social_preview() -> None:
     d.rectangle([96, 446, 168, 451], fill=DROP)
     d.text((190, 432), "a WASM web framework in Blood", font=font(32), fill=MUTED)
     d.text((96, 500), "JavaScript  \u00b7  Next.js 16  \u00b7  zero runtime deps", font=font(28), fill=INK)
-    d.text((96, 566), "github.com/ricardonunez-io/final", font=font(22), fill=DROP)
+    d.text((96, 566), "github.com/antinuous/final", font=font(22), fill=DROP)
     img.convert("RGB").save(ASSETS / "social-preview.png")
 
 

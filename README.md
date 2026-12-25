@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/banner.png" alt="final: a WASM web framework written in Blood" width="100%"></p>
 
 <p align="center">
-  <a href="https://github.com/ricardonunez-io/final"><img src="assets/github.svg" alt="GitHub"></a>
+  <a href="https://github.com/antinuous/final"><img src="assets/github.svg" alt="GitHub"></a>
   <img src="assets/badge-blood.svg" alt="Blood 0.0.22">
   <img src="assets/badge-wasm.svg" alt="target wasm32">
   <img src="assets/badge-abi.svg" alt="WASM ABI v1">

@@ -200,7 +200,7 @@ def scene_outro(scene, d, local, t, data):
     cy = 100 + (360 - 100) * drop_p
     vc.paste_drop(scene, W / 2, cy, 130)
     rise(d, local, 0.35, (W / 2, 540), "final", INK, "mm")
-    rise(d, local, 0.55, (W / 2, 618), "github.com/ricardonunez-io/final", DROP, "mm")
+    rise(d, local, 0.55, (W / 2, 618), "github.com/antinuous/final", DROP, "mm")
     rise(d, local, 0.8, (W / 2, 985), "MIT · blood-lang.org · OpenMono", MUTED, "mm")
 
 
